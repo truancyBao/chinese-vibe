@@ -136,8 +136,8 @@ public class ChessAiService {
     }
     
     private void addKingMoves(ChessBoard board, Piece piece, int row, int col, List<int[]> moves) {
-        // 将/帅只能在九宫格内移动 - 基于当前位置判断九宫格
-        boolean inUpperPalace = row <= 2;
+        // 将/帅只能在己方九宫格内移动
+        boolean inUpperPalace = piece.getColor() == PieceColor.BLACK;
         int palaceStart = inUpperPalace ? 0 : 7;
         int palaceEnd = inUpperPalace ? 2 : 9;
         
@@ -154,8 +154,8 @@ public class ChessAiService {
     }
     
     private void addAdvisorMoves(ChessBoard board, Piece piece, int row, int col, List<int[]> moves) {
-        // 士只能在九宫格内移动 - 基于当前位置判断九宫格
-        boolean inUpperPalace = row <= 2;
+        // 士只能在己方九宫格内移动
+        boolean inUpperPalace = piece.getColor() == PieceColor.BLACK;
         int palaceStart = inUpperPalace ? 0 : 7;
         int palaceEnd = inUpperPalace ? 2 : 9;
         
@@ -179,9 +179,8 @@ public class ChessAiService {
             {row + 2, col + 2, row + 1, col + 1}
         };
         
-        // 象走田字，不能过河 - 只能在本方半区
-        // 上半区象只能走到row 0-4，下半区象只能走到row 5-9
-        boolean inUpperHalf = row <= 4;
+        // 象走田字，不能过河 - 红象只能在下半区，黑象只能在上半区
+        boolean inUpperHalf = piece.getColor() == PieceColor.BLACK;
         
         for (int[] move : movesData) {
             int newRow = move[0];
@@ -191,7 +190,7 @@ public class ChessAiService {
             
             if (newRow >= 0 && newRow <= 9 && newCol >= 0 && newCol <= 8) {
                 if (board.getPiece(blockRow, blockCol) == null) {
-                    // 象不能过河：上半区的象只能在上半区(0-4)，下半区的象只能在下半区(5-9)
+                    // 象不能过河：按棋子所属半区限制
                     if (inUpperHalf && newRow <= 4) {
                         if (isEmptyOrEnemy(board, newRow, newCol, piece.getColor())) {
                             moves.add(new int[]{newRow, newCol});
@@ -283,29 +282,24 @@ public class ChessAiService {
     }
     
     private void addPawnMoves(ChessBoard board, Piece piece, int row, int col, List<int[]> moves) {
-        // 兵/卒移动规则：
-        // - 红方兵从row 3出发，向前是向下(row+1)，走到row>=5算过河
-        // - 黑方卒从row 6出发，向前是向上(row-1)，走到row<=4算过河
-        // - 没过河时(row=3,4,5,6)不能左右，过河后(row<=2 或 row>=7)可以左右
+        boolean hasCrossedRiver = piece.getColor() == PieceColor.RED
+                ? row <= 4
+                : row >= 5;
         
-        // 没过河的行：row 3,4,5,6 (初始行3,6 或 河界4,5)
-        boolean pawnAtInitialOrRiver = (row >= 3 && row <= 6);
-        
-        // 向前移动：基于颜色判断方向
         if (piece.getColor() == PieceColor.RED) {
-            // 红方兵向前是向下(row+1)
-            if (row + 1 <= 9 && isEmptyOrEnemy(board, row + 1, col, piece.getColor())) {
-                moves.add(new int[]{row + 1, col});
-            }
-        } else {
-            // 黑方卒向前是向上(row-1)
+            // 红兵向前是向上(row-1)
             if (row - 1 >= 0 && isEmptyOrEnemy(board, row - 1, col, piece.getColor())) {
                 moves.add(new int[]{row - 1, col});
             }
+        } else {
+            // 黑卒向前是向下(row+1)
+            if (row + 1 <= 9 && isEmptyOrEnemy(board, row + 1, col, piece.getColor())) {
+                moves.add(new int[]{row + 1, col});
+            }
         }
         
-        // 左右移动：只有过河后才能（不在初始行和河界）
-        if (!pawnAtInitialOrRiver) {
+        // 左右移动：只有过河后才能
+        if (hasCrossedRiver) {
             if (col - 1 >= 0 && isEmptyOrEnemy(board, row, col - 1, piece.getColor())) {
                 moves.add(new int[]{row, col - 1});
             }

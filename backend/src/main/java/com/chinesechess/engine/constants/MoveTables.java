@@ -5063,7 +5063,7 @@ public class MoveTables {
      * 初始化象走法表
      * 象走田字格：(±2, ±2)，共4个方向
      * 需要检查象眼（田字中心是否有棋子阻挡）
-     * 象不能过河：红象在0-4行，黑象在5-9行
+     * 象不能过河：起点在上半区的象只能留在上半区，起点在下半区的象只能留在下半区
      * 存储格式：[目标位置, 象眼位置]
      */
     private static void initializeElephantMoves() {
@@ -5076,7 +5076,7 @@ public class MoveTables {
         };
         
         for (int pos = VALID_START; pos <= VALID_END; pos++) {
-            int row = pos >> 4;
+            int row = (pos >> 4) - 1;
             int col = pos & 0x0F;
             
             // 只处理有效棋盘区域（列1-9，行0-9）
@@ -5090,12 +5090,14 @@ public class MoveTables {
                 int eyeRow = row + dir[0] / 2;
                 int eyeCol = col + dir[1] / 2;
                 
-                // 检查目标位置是否在棋盘内，且不过河
-                // 红象只能在0-4行，黑象只能在5-9行
+                // 检查目标位置是否在棋盘内，且不能离开起点所属半区
                 if (newRow >= 0 && newRow <= 9 && newCol >= 1 && newCol <= 9) {
+                    if (!((row <= 4 && newRow <= 4) || (row >= 5 && newRow >= 5))) {
+                        continue;
+                    }
                     // 象眼位置
-                    int eye = (eyeRow << 4) | eyeCol;
-                    int to = (newRow << 4) | newCol;
+                    int eye = ((eyeRow + 1) << 4) | eyeCol;
+                    int to = ((newRow + 1) << 4) | newCol;
                     moves.add(new short[] {(short) to, (short) eye});
                 }
             }

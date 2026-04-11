@@ -182,7 +182,7 @@ function generateElephantMoves() {
       
       if (isValidPosition(targetPos)) {
         const targetRow = Math.floor(targetPos / 16) - 1;
-        // 象不能过河：上半区(row 0-4)的象只能在上半区，下半区(row 5-9)只能在下半区
+        // 象不能过河：基于起点所属半区限制目标半区
         if ((row <= 4 && targetRow <= 4) || (row >= 5 && targetRow >= 5)) {
           validMoves.push({ target: targetPos, block: blockPos });
         }
@@ -207,7 +207,7 @@ function generateAdvisorMoves() {
     const row = Math.floor(pos / 16) - 1;
     const col = (pos % 16) - 1;
     
-    // 确定九宫格范围
+    // 起点所在九宫格决定可达范围
     const isUpper = row <= 2;
     const minRow = isUpper ? 0 : 7;
     const maxRow = isUpper ? 2 : 9;
