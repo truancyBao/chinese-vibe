@@ -22,6 +22,7 @@ export const useChessStore = defineStore('chess', () => {
   )
   const aiSearchDepth = ref(0)
   const isAiThinking = ref(false)
+  let activeAiRequestId = 0
   
   // ============ 逻辑层（始终固定：红方在下 row 7-9） ============
   // 内部使用逻辑坐标，红方始终在下方
@@ -776,6 +777,10 @@ export const useChessStore = defineStore('chess', () => {
    * - 前端逻辑层：row0=顶部(黑方), row9=底部(红方)
    */
   async function makeAiMove() {
+    if (isAiThinking.value) {
+      return
+    }
+
     // 防御性检查：如果游戏结束或不是AI回合，重置状态并返回
     if (isGameOver.value || logicalTurn.value !== aiColor.value) {
       if (isAiThinking.value) {
@@ -787,6 +792,7 @@ export const useChessStore = defineStore('chess', () => {
     
     isAiThinking.value = true
     aiSearchDepth.value = 0
+    const requestId = ++activeAiRequestId
     
     try {
       // 将逻辑棋盘转换为一维数组（发送给后端的格式）
@@ -857,6 +863,16 @@ export const useChessStore = defineStore('chess', () => {
       const data = await response.json()
       console.log('AI响应:', data)
 
+      // 旧请求返回时直接丢弃，避免 AI 连续行动。
+      if (requestId !== activeAiRequestId) {
+        return
+      }
+
+      if (isGameOver.value || logicalTurn.value !== aiColor.value) {
+        isAiThinking.value = false
+        return
+      }
+
       if (data.success && data.move) {
         const move = data.move
         
@@ -869,7 +885,6 @@ export const useChessStore = defineStore('chess', () => {
         }
 
         aiSearchDepth.value = data.depth || 0
-        isAiThinking.value = false
         
         // 后端返回的坐标是"后端坐标"（row0=红方底部）
         // 需要转换为"前端逻辑坐标"（row0=黑方顶部）
@@ -887,6 +902,8 @@ export const useChessStore = defineStore('chess', () => {
           { row: fromRow, col: fromCol }, 
           { row: toRow, col: toCol }
         )
+
+        isAiThinking.value = false
 
         if (!moved) {
           console.warn('AI返回了非法走法，使用前端兜底合法走法')
