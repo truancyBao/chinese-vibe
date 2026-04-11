@@ -1,0 +1,723 @@
+package com.chinesechess.engine;
+
+import com.chinesechess.engine.config.SearchConfig;
+import com.chinesechess.engine.constants.MoveTables;
+import com.chinesechess.model.PieceColor;
+import com.chinesechess.model.PieceType;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+import java.util.*;
+
+/**
+ * 搜索引擎
+ * 实现Minimax + Alpha-Beta剪枝 + 置换表 + 历史启发
+ */
+@Slf4j
+@Component
+public class SearchEngine {
+    private static final int REPETITION_FORBIDDEN_THRESHOLD = 2;
+    
+    @Autowired
+    private SearchConfig config;
+    
+    @Autowired
+    private TranspositionTable transpositionTable;
+    
+    @Autowired
+    private HistoryHeuristic historyHeuristic;
+    
+    // 搜索统计
+    private long startTime;
+    private long timeLimit;
+    private int nodesSearched;
+    private int currentDepth;
+    private int maxDepthReached;
+    private int currentSearchDepth;  // 当前迭代深度
+    
+    // 最佳走法
+    private Move bestMove;
+    private int bestScore;
+    
+    // 走法缓存（避免频繁创建列表）
+    private final List<BitBoard.Move> moveBuffer = new ArrayList<>(256);
+    private final List<PositionRecord> positionHistory = new ArrayList<>(256);
+    
+    // 吃子价值表（MVV-LVA）
+    private static final int[] MVV_VALUE = {0, 10000, 20, 20, 40, 90, 45, 10};
+    
+    public static class SearchResult {
+        public final int from;
+        public final int to;
+        public final int score;
+        public final int depth;
+        public final long nodes;
+        public final long timeMs;
+        public final String pvLine;  // 主变线
+        
+        public SearchResult(int from, int to, int score, int depth, long nodes, long timeMs, String pvLine) {
+            this.from = from;
+            this.to = to;
+            this.score = score;
+            this.depth = depth;
+            this.nodes = nodes;
+            this.timeMs = timeMs;
+            this.pvLine = pvLine;
+        }
+    }
+
+    public static class HistoryMove {
+        public final int from;
+        public final int to;
+
+        public HistoryMove(int from, int to) {
+            this.from = from;
+            this.to = to;
+        }
+    }
+
+    private static class PositionRecord {
+        final long hash;
+        final PieceColor mover;
+        final boolean givesCheck;
+        final Set<Integer> chasedTargets;
+
+        PositionRecord(long hash, PieceColor mover, boolean givesCheck, Set<Integer> chasedTargets) {
+            this.hash = hash;
+            this.mover = mover;
+            this.givesCheck = givesCheck;
+            this.chasedTargets = chasedTargets;
+        }
+    }
+    
+    /**
+     * 搜索最佳走法
+     * @param board 当前棋盘
+     * @param aiColor AI颜色
+     * @param timeLimitMs 时间限制（毫秒）
+     * @return 搜索结果
+     */
+    public SearchResult search(BitBoard board, PieceColor aiColor, long timeLimitMs) {
+        return search(board, aiColor, timeLimitMs, Collections.emptyList());
+    }
+
+    public SearchResult search(BitBoard board, PieceColor aiColor, long timeLimitMs, List<HistoryMove> historyMoves) {
+        this.startTime = System.currentTimeMillis();
+        this.timeLimit = timeLimitMs;
+        this.nodesSearched = 0;
+        this.currentDepth = 0;
+        this.maxDepthReached = 0;
+        this.bestMove = null;
+        this.bestScore = Integer.MIN_VALUE;
+        rebuildPositionHistory(historyMoves);
+        
+        // 清空统计
+        transpositionTable.resetStats();
+        
+        // 获取所有合法走法
+        moveBuffer.clear();
+        moveBuffer.addAll(generateLegalMoves(board, aiColor, true));
+        
+        if (moveBuffer.isEmpty()) {
+            log.warn("AI没有可用走法");
+            return null;
+        }
+        
+        log.info("开始搜索: aiColor={}, timeLimit={}ms, maxDepth={}", aiColor, timeLimitMs, config.getMaxDepth());
+        
+        // 迭代加深搜索
+        if (config.isEnableIterativeDeepening()) {
+            for (int depth = 1; depth <= config.getMaxDepth(); depth++) {
+                currentSearchDepth = depth;
+                int currentBestScore = Integer.MIN_VALUE;
+                Move currentBestMove = null;
+                
+                log.info("开始搜索深度: {}, 已用时间: {}ms, 限制: {}ms, 走法数={}", 
+                    depth, System.currentTimeMillis() - startTime, timeLimit, moveBuffer.size());
+                
+                // 按历史启发排序
+                sortMoves(board, moveBuffer, aiColor, null);
+
+                for (BitBoard.Move move : moveBuffer) {
+                    // 检查超时
+                    if (isTimeUp()) {
+                        log.debug("深度 {} 超时中断", depth);
+                        break;
+                    }
+                    
+                    byte captured = board.makeMove(move);
+                    if (board.isInCheck(aiColor)) {
+                        board.unmakeMove(move, captured);
+                        continue;
+                    }
+                     int score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE, 
+                                        oppositeColor(aiColor));
+                    board.unmakeMove(move, captured);
+                    
+                    if (isTimeUp()) {
+                        log.debug("深度 {} 完成某个走法后超时", depth);
+                        break;
+                    }
+                    
+                    if (score > currentBestScore) {
+                        currentBestScore = score;
+                        currentBestMove = new Move(move.from, move.to, score);
+                    }
+                }
+                
+                // 记录当前深度的最佳走法
+                if (!isTimeUp() && currentBestMove != null) {
+                    bestMove = currentBestMove;
+                    bestScore = currentBestScore;
+                    maxDepthReached = depth;
+                    
+                    long elapsed = System.currentTimeMillis() - startTime;
+                    log.info("深度 {} 完成，分数: {}，用时: {}ms", depth, bestScore, elapsed);
+                } else {
+                    log.debug("深度 {} 未完成，isTimeUp={}, currentBestMove={}", 
+                        depth, isTimeUp(), currentBestMove);
+                    break;
+                }
+                
+                // 如果已经找到必胜/必败（分数绝对值接近将死分数），或时间快用完，停止迭代
+                long elapsed = System.currentTimeMillis() - startTime;
+                log.info("检查是否继续: depth={}, score={}, |score|={}, elapsed={}ms, limit80%={}ms", 
+                    depth, bestScore, Math.abs(bestScore), elapsed, (long)(timeLimitMs * 0.8));
+                // 修改停止条件：只有找到明确的将死/被将死才提前停止，分数阈值改为28000（接近30000的将死分数）
+                if (Math.abs(bestScore) > 28000 || elapsed > timeLimitMs * 0.8) {
+                    log.info("达到停止条件: score={}, elapsed={}ms, 原因={}", 
+                        bestScore, elapsed, Math.abs(bestScore) > 28000 ? "找到将死局面" : "时间限制");
+                    break;
+                }
+            }
+        } else {
+            // 固定深度搜索
+            currentSearchDepth = config.getMaxDepth();
+            sortMoves(board, moveBuffer, aiColor, null);
+
+            for (BitBoard.Move move : moveBuffer) {
+                byte captured = board.makeMove(move);
+                if (board.isInCheck(aiColor)) {
+                    board.unmakeMove(move, captured);
+                    continue;
+                }
+                int score = -negamax(board, currentSearchDepth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE, 
+                                    oppositeColor(aiColor));
+                board.unmakeMove(move, captured);
+                
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestMove = new Move(move.from, move.to, score);
+                }
+            }
+            maxDepthReached = currentSearchDepth;
+        }
+        
+        long totalTime = System.currentTimeMillis() - startTime;
+        
+        // 输出统计
+        log.info("搜索完成: aiColor={}, 最大深度={}, 节点数={}, 用时={}ms, bestMove={}",
+                aiColor, maxDepthReached, nodesSearched, totalTime, 
+                bestMove != null ? String.format("(%d,%d)->(%d,%d)", 
+                    BitBoard.row(bestMove.from), BitBoard.col(bestMove.from),
+                    BitBoard.row(bestMove.to), BitBoard.col(bestMove.to)) : "null");
+        
+        // 衰减历史表
+        if (config.isEnableHistoryHeuristic()) {
+            historyHeuristic.decay();
+        }
+        
+        if (bestMove == null && !moveBuffer.isEmpty()) {
+            // 如果没有完成任何深度，使用第一步行
+            BitBoard.Move firstMove = moveBuffer.get(0);
+            bestMove = new Move(firstMove.from, firstMove.to, 0);
+        }
+        
+        return bestMove != null ? new SearchResult(
+            bestMove.from, 
+            bestMove.to, 
+            bestScore, 
+            maxDepthReached, 
+            nodesSearched, 
+            totalTime,
+            getPVLine(board, maxDepthReached)
+        ) : null;
+    }
+    
+    /**
+     * Negamax搜索（带Alpha-Beta剪枝）
+     */
+    private int negamax(BitBoard board, int depth, int alpha, int beta, PieceColor color) {
+        nodesSearched++;
+        currentDepth++;
+        
+        // 超时检查
+        if (isTimeUp()) {
+            currentDepth--;
+            return evaluate(board, color);
+        }
+        
+        // 获取Zobrist哈希
+        long hash = board.getZobristHash();
+        
+        // 置换表查询
+        TranspositionTable.TTEntry ttEntry = null;
+        if (config.isEnableTranspositionTable()) {
+            ttEntry = transpositionTable.probe(hash, depth);
+            if (ttEntry != null) {
+                if (ttEntry.flag == TranspositionTable.EXACT) {
+                    currentDepth--;
+                    return ttEntry.score;
+                } else if (ttEntry.flag == TranspositionTable.LOWER && ttEntry.score >= beta) {
+                    currentDepth--;
+                    return ttEntry.score;
+                } else if (ttEntry.flag == TranspositionTable.UPPER && ttEntry.score <= alpha) {
+                    currentDepth--;
+                    return ttEntry.score;
+                }
+            }
+        }
+        
+        // 到达深度限制，进入静态搜索
+        if (depth <= 0) {
+            int score;
+            if (config.isEnableQuiescenceSearch()) {
+                score = quiescence(board, alpha, beta, color);
+            } else {
+                score = evaluate(board, color);
+            }
+            currentDepth--;
+            return score;
+        }
+        
+        // 生成走法
+         List<BitBoard.Move> moves = generateLegalMoves(board, color, false);
+        
+        // 无走法：被将死或逼和
+        if (moves.isEmpty()) {
+            currentDepth--;
+            if (board.isInCheck(color)) {
+                return -30000 + currentDepth;  // 被将死，优先选择长将
+            } else {
+                return 0;  // 逼和
+            }
+        }
+        
+        // 走法排序
+        sortMoves(board, moves, color, ttEntry);
+
+        int originalAlpha = alpha;
+        BitBoard.Move bestMoveInNode = null;
+        
+        for (BitBoard.Move move : moves) {
+            byte captured = board.makeMove(move);
+            if (board.isInCheck(color)) {
+                board.unmakeMove(move, captured);
+                continue;
+            }
+            int score = -negamax(board, depth - 1, -beta, -alpha, oppositeColor(color));
+            board.unmakeMove(move, captured);
+            
+            if (score >= beta) {
+                // Beta剪断
+                if (config.isEnableHistoryHeuristic() && captured == MoveTables.EMPTY) {
+                    historyHeuristic.update(color, move.from, move.to, depth);
+                }
+                
+                if (config.isEnableTranspositionTable()) {
+                    transpositionTable.store(hash, depth, TranspositionTable.LOWER, beta, 
+                                            encodeMove(move.from, move.to));
+                }
+                
+                currentDepth--;
+                return beta;
+            }
+            
+            if (score > alpha) {
+                alpha = score;
+                bestMoveInNode = move;
+            }
+        }
+        
+        // 存入置换表
+        if (config.isEnableTranspositionTable()) {
+            byte flag = (alpha > originalAlpha) ? TranspositionTable.EXACT : TranspositionTable.UPPER;
+            int moveCode = (bestMoveInNode != null) ? 
+                encodeMove(bestMoveInNode.from, bestMoveInNode.to) : 0;
+            transpositionTable.store(hash, depth, flag, alpha, moveCode);
+        }
+        
+        currentDepth--;
+        return alpha;
+    }
+    
+    /**
+     * 静态搜索（解决水平线效应）
+     */
+    private int quiescence(BitBoard board, int alpha, int beta, PieceColor color) {
+        nodesSearched++;
+        
+        // 超时检查
+        if (isTimeUp()) {
+            return evaluate(board, color);
+        }
+        
+        int standPat = evaluate(board, color);
+        
+        if (standPat >= beta) {
+            return beta;
+        }
+        if (alpha < standPat) {
+            alpha = standPat;
+        }
+        
+        // 生成吃子走法
+        List<BitBoard.Move> captureMoves = new ArrayList<>();
+        for (BitBoard.Move move : board.generateMoves(color)) {
+            byte targetPiece = board.getPiece(move.to);
+            if (targetPiece != MoveTables.EMPTY) {
+                byte captured = board.makeMove(move);
+                if (board.isInCheck(color)) {
+                    board.unmakeMove(move, captured);
+                    continue;
+                }
+                board.unmakeMove(move, captured);
+
+                // Delta剪枝：如果吃子后的局面评估 + 被吃子价值 < alpha，跳过
+                int targetValue = MVV_VALUE[BitBoard.getType(targetPiece)];
+                if (standPat + targetValue + 200 < alpha) {
+                    continue;  // Delta剪枝
+                }
+                captureMoves.add(move);
+            }
+        }
+        
+        // 按MVV-LVA排序吃子走法
+        if (config.isEnableMvvLva()) {
+            captureMoves.sort((a, b) -> {
+                int scoreA = getMvvLvaScore(board, a);
+                int scoreB = getMvvLvaScore(board, b);
+                return Integer.compare(scoreB, scoreA);
+            });
+        }
+        
+        for (BitBoard.Move move : captureMoves) {
+            byte captured = board.makeMove(move);
+            int score = -quiescence(board, -beta, -alpha, oppositeColor(color));
+            board.unmakeMove(move, captured);
+            
+            if (score >= beta) {
+                return beta;
+            }
+            if (score > alpha) {
+                alpha = score;
+            }
+        }
+        
+        return alpha;
+    }
+
+    /**
+     * 生成合法走法：过滤掉走完后己方仍被将军的伪合法着法。
+     */
+    private List<BitBoard.Move> generateLegalMoves(BitBoard board, PieceColor color, boolean applyRepetitionRule) {
+        List<BitBoard.Move> pseudoMoves = board.generateMoves(color);
+        List<BitBoard.Move> legalMoves = new ArrayList<>(pseudoMoves.size());
+
+        for (BitBoard.Move move : pseudoMoves) {
+            byte captured = board.makeMove(move);
+            boolean legal = !board.isInCheck(color);
+
+            if (legal && applyRepetitionRule) {
+                legal = !isForbiddenRepetitionMove(board, color);
+            }
+
+            board.unmakeMove(move, captured);
+
+            if (legal) {
+                legalMoves.add(move);
+            }
+        }
+
+        return legalMoves;
+    }
+    
+    /**
+     * 走法排序（关键优化）
+     */
+    private void sortMoves(BitBoard board, List<BitBoard.Move> moves, PieceColor color, TranspositionTable.TTEntry ttEntry) {
+        moves.sort((a, b) -> {
+            int scoreA = getMoveScore(board, a, color, ttEntry);
+            int scoreB = getMoveScore(board, b, color, ttEntry);
+            return Integer.compare(scoreB, scoreA);
+        });
+    }
+
+    /**
+     * 计算走法得分（用于排序）
+     */
+    private int getMoveScore(BitBoard board, BitBoard.Move move, PieceColor color, TranspositionTable.TTEntry ttEntry) {
+        int score = 0;
+
+        // 1. 置换表走法（最高优先级）
+        if (ttEntry != null && ttEntry.bestMove == encodeMove(move.from, move.to)) {
+            score += 1000000;
+        }
+
+        byte targetPiece = board.getPiece(move.to);
+
+        // 2. 吃子走法（MVV-LVA）
+        if (targetPiece != MoveTables.EMPTY) {
+            score += getMvvLvaScore(board, move);
+        }
+
+        // 3. 历史启发分数
+        if (config.isEnableHistoryHeuristic()) {
+            score += (int) historyHeuristic.getScore(color, move.from, move.to) / 100;
+        }
+
+        return score;
+    }
+    
+    /**
+     * MVV-LVA评分（Most Valuable Victim - Least Valuable Aggressor）
+     */
+    private int getMvvLvaScore(BitBoard board, BitBoard.Move move) {
+        byte attacker = move.piece;
+        byte victim = board.getPiece(move.to);
+        
+        if (victim == MoveTables.EMPTY) return 0;
+        
+        int victimValue = MVV_VALUE[BitBoard.getType(victim)];
+        int attackerValue = MVV_VALUE[BitBoard.getType(attacker)];
+        
+        // 被吃子价值 * 100 - 攻击者价值（确保吃大将优先）
+        return victimValue * 100 - attackerValue;
+    }
+    
+    /**
+     * 局面评估函数
+     */
+    private int evaluate(BitBoard board, PieceColor color) {
+        int score = 0;
+        int redCount = 0, blackCount = 0;
+        int redValue = 0, blackValue = 0;
+        
+        for (int pos = MoveTables.VALID_START; pos <= MoveTables.VALID_END; pos++) {
+            byte piece = board.getPiece(pos);
+            // 跳过空位和边界哨兵
+            if (piece == MoveTables.EMPTY || piece == MoveTables.SENTINEL) continue;
+            
+            int type = BitBoard.getType(piece);
+            if (type < 0 || type >= MoveTables.PIECE_VALUES.length) {
+                log.warn("非法棋子类型: pos={}, piece={}, type={}", pos, piece, type);
+                continue;
+            }
+            int value = MoveTables.PIECE_VALUES[type];
+            
+            // 棋子基础价值
+            if (BitBoard.isRed(piece)) {
+                score += value;
+                redValue += value;
+                redCount++;
+            } else {
+                score -= value;
+                blackValue += value;
+                blackCount++;
+            }
+            
+            // TODO: 添加位置价值（PST）
+        }
+        
+        // 调试输出：仅在根节点打印
+        if (currentDepth <= 1) {
+            log.info("评估: 红方{}子/{}分, 黑方{}子/{}分, 原始分数={}, 视角={}", 
+                redCount, redValue, blackCount, blackValue, score, color);
+        }
+        
+        // 从当前方的视角返回分数
+        return (color == PieceColor.RED) ? score : -score;
+    }
+    
+    /**
+     * 获取主变线（Principal Variation）
+     */
+    private String getPVLine(BitBoard board, int depth) {
+        StringBuilder sb = new StringBuilder();
+        BitBoard boardCopy = board.copy();
+        
+        for (int i = 0; i < depth && i < 10; i++) {
+            long hash = boardCopy.getZobristHash();
+            TranspositionTable.TTEntry entry = transpositionTable.probe(hash, 0);
+            
+            if (entry == null || entry.bestMove == 0) break;
+            
+            int from = entry.bestMove >> 8;
+            int to = entry.bestMove & 0xFF;
+            
+            sb.append(String.format("(%d,%d)->(%d,%d) ", 
+                BitBoard.row(from), BitBoard.col(from),
+                BitBoard.row(to), BitBoard.col(to)));
+            
+            // 模拟走法（简化处理）
+            break;  // 实际实现需要更复杂的PV追踪
+        }
+        
+        return sb.toString().trim();
+    }
+    
+    /**
+     * 编码走法（from * 256 + to）
+     */
+    private int encodeMove(int from, int to) {
+        return (from << 8) | to;
+    }
+    
+    /**
+     * 检查是否超时
+     */
+    private boolean isTimeUp() {
+        return System.currentTimeMillis() - startTime >= timeLimit;
+    }
+    
+    /**
+     * 获取对方颜色
+     */
+    private PieceColor oppositeColor(PieceColor color) {
+        return (color == PieceColor.RED) ? PieceColor.BLACK : PieceColor.RED;
+    }
+
+    /**
+     * 依据真实对局历史过滤 AI 根节点的长将/长捉禁着。
+     */
+    private boolean isForbiddenRepetitionMove(BitBoard boardAfterMove, PieceColor mover) {
+        if (positionHistory.isEmpty()) {
+            return false;
+        }
+
+        PieceColor defender = oppositeColor(mover);
+        long currentHash = boardAfterMove.getZobristHash();
+        boolean givesCheck = boardAfterMove.isInCheck(defender);
+
+        if (givesCheck) {
+            return countRecentMatches(mover, currentHash, true, Collections.emptySet()) >= REPETITION_FORBIDDEN_THRESHOLD;
+        }
+
+        Set<Integer> chasedTargets = collectChasedTargets(boardAfterMove, mover);
+        if (chasedTargets.isEmpty()) {
+            return false;
+        }
+
+        return countRecentMatches(mover, currentHash, false, chasedTargets) >= REPETITION_FORBIDDEN_THRESHOLD;
+    }
+
+    private int countRecentMatches(PieceColor mover, long hash, boolean requireCheck, Set<Integer> chasedTargets) {
+        int matches = 0;
+
+        for (int i = positionHistory.size() - 1; i >= 0; i--) {
+            PositionRecord record = positionHistory.get(i);
+            if (record.mover != mover) {
+                continue;
+            }
+
+            if (requireCheck) {
+                if (!record.givesCheck) {
+                    break;
+                }
+            } else {
+                if (record.givesCheck || Collections.disjoint(record.chasedTargets, chasedTargets)) {
+                    break;
+                }
+            }
+
+            if (record.hash == hash) {
+                matches++;
+            }
+        }
+
+        return matches;
+    }
+
+    private Set<Integer> collectChasedTargets(BitBoard board, PieceColor attacker) {
+        Set<Integer> chasedTargets = new HashSet<>();
+        PieceColor defender = oppositeColor(attacker);
+
+        for (int pos = MoveTables.VALID_START; pos <= MoveTables.VALID_END; pos++) {
+            byte piece = board.getPiece(pos);
+            if (piece == MoveTables.EMPTY || piece == MoveTables.SENTINEL) {
+                continue;
+            }
+            if (BitBoard.getColor(piece) != defender) {
+                continue;
+            }
+
+            int type = BitBoard.getType(piece);
+            if (type == PieceType.KING.ordinal() + 1) {
+                continue;
+            }
+
+            if (board.isAttacked(pos, defender)) {
+                chasedTargets.add((pos << 4) | type);
+            }
+        }
+
+        return chasedTargets;
+    }
+
+    private void rebuildPositionHistory(List<HistoryMove> historyMoves) {
+        positionHistory.clear();
+        if (historyMoves == null || historyMoves.isEmpty()) {
+            return;
+        }
+
+        BitBoard replayBoard = new BitBoard();
+        PieceColor mover = PieceColor.RED;
+
+        for (HistoryMove historyMove : historyMoves) {
+            byte piece = replayBoard.getPiece(historyMove.from);
+            if (piece == MoveTables.EMPTY || piece == MoveTables.SENTINEL) {
+                log.warn("跳过无法重放的历史走法: from={}, to={}", historyMove.from, historyMove.to);
+                positionHistory.clear();
+                return;
+            }
+
+            BitBoard.Move replayMove = new BitBoard.Move(historyMove.from, historyMove.to, piece);
+            byte captured = replayBoard.makeMove(replayMove);
+            replayMove.captured = captured;
+
+            PieceColor defender = oppositeColor(mover);
+            positionHistory.add(new PositionRecord(
+                replayBoard.getZobristHash(),
+                mover,
+                replayBoard.isInCheck(defender),
+                collectChasedTargets(replayBoard, mover)
+            ));
+
+            mover = defender;
+        }
+    }
+    
+    /**
+     * 走法记录类
+     */
+    private static class Move {
+        final int from;
+        final int to;
+        final int score;
+        
+        Move(int from, int to, int score) {
+            this.from = from;
+            this.to = to;
+            this.score = score;
+        }
+    }
+    
+    public SearchConfig getConfig() {
+        return config;
+    }
+    
+    public void setConfig(SearchConfig config) {
+        this.config = config;
+    }
+}

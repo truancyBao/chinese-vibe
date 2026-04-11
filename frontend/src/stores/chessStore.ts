@@ -1,0 +1,941 @@
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+import type { Board, Piece, Position, Move } from '@/types/chess'
+import { PieceType, PieceColor } from '@/types/chess'
+import { CoordinateTransformer, ChessNotation } from '@/utils/coordinate'
+
+export interface MoveWithNotation extends Move {
+  notation: string // 标准记谱，如 "炮二平五"
+}
+
+export const useChessStore = defineStore('chess', () => {
+  // ============ 游戏配置 ============
+  const playerColor = ref<PieceColor>(PieceColor.RED)
+  const difficulty = ref<number>(5) // 难度对应秒数: 5, 10, 30, 60
+  
+  // 坐标转换器（根据玩家颜色自动转换）
+  const transformer = computed(() => new CoordinateTransformer(playerColor.value))
+  
+  // AI相关
+  const aiColor = computed(() => 
+    playerColor.value === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
+  )
+  const aiSearchDepth = ref(0)
+  const isAiThinking = ref(false)
+  
+  // ============ 逻辑层（始终固定：红方在下 row 7-9） ============
+  // 内部使用逻辑坐标，红方始终在下方
+  const logicalBoard = ref<Board>(createLogicalBoard())
+  const logicalTurn = ref<PieceColor>(PieceColor.RED) // 红先
+  const logicalMoveHistory = ref<MoveWithNotation[]>([])
+  const logicalLastMove = ref<MoveWithNotation | null>(null)
+  
+  // 游戏状态
+  const isCheck = ref(false)
+  const isCheckmate = ref(false)
+  const winner = ref<PieceColor | undefined>(undefined)
+  
+  // ============ 视图层（对外暴露，已转换） ============
+  
+  /**
+   * 视图棋盘：根据玩家颜色转换后的棋盘
+   * 玩家视角始终看到自己在下方
+   */
+  const viewBoard = computed<Board>(() => {
+    if (playerColor.value === PieceColor.RED) {
+      return logicalBoard.value
+    }
+    
+    // 执黑时翻转整个棋盘
+    const view: Board = Array(10).fill(null).map(() => Array(9).fill(null))
+    for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 9; col++) {
+        const piece = logicalBoard.value[row][col]
+        if (piece) {
+          const viewPos = transformer.value.toView(piece.position)
+          view[viewPos.row][viewPos.col] = {
+            ...piece,
+            position: viewPos
+          }
+        }
+      }
+    }
+    return view
+  })
+  
+  /**
+   * 当前回合（视图层显示）
+   */
+  const currentTurn = computed(() => logicalTurn.value)
+  
+  /**
+   * 走法历史（视图层显示，包含标准记谱）
+   */
+  const moveHistory = computed(() => logicalMoveHistory.value)
+  
+  /**
+   * 最后一步（视图层）
+   */
+  const lastMove = computed<MoveWithNotation | null>(() => {
+    if (!logicalLastMove.value) return null
+    
+    const move = logicalLastMove.value
+    if (playerColor.value === PieceColor.RED) {
+      return move
+    }
+    
+    // 执黑时转换坐标
+    return {
+      ...move,
+      from: transformer.value.toView(move.from),
+      to: transformer.value.toView(move.to),
+      piece: {
+        ...move.piece,
+        position: transformer.value.toView(move.piece.position)
+      },
+      captured: move.captured ? {
+        ...move.captured,
+        position: transformer.value.toView(move.captured.position)
+      } : undefined
+    }
+  })
+  
+  // 计算属性
+  const isGameOver = computed(() => isCheckmate.value || winner.value !== undefined)
+  
+  // ============ 核心方法 ============
+  
+  /**
+   * 创建逻辑棋盘（固定：红方在下 row 7-9，黑方在上 row 0-2）
+   */
+  function createLogicalBoard(): Board {
+    const board: Board = Array(10).fill(null).map(() => Array(9).fill(null))
+    
+    // 红方（下方，row 7-9）- 固定不变
+    const redPieces: Piece[] = [
+      { type: PieceType.ROOK, color: PieceColor.RED, position: { row: 9, col: 0 } },
+      { type: PieceType.HORSE, color: PieceColor.RED, position: { row: 9, col: 1 } },
+      { type: PieceType.ELEPHANT, color: PieceColor.RED, position: { row: 9, col: 2 } },
+      { type: PieceType.ADVISOR, color: PieceColor.RED, position: { row: 9, col: 3 } },
+      { type: PieceType.KING, color: PieceColor.RED, position: { row: 9, col: 4 } },
+      { type: PieceType.ADVISOR, color: PieceColor.RED, position: { row: 9, col: 5 } },
+      { type: PieceType.ELEPHANT, color: PieceColor.RED, position: { row: 9, col: 6 } },
+      { type: PieceType.HORSE, color: PieceColor.RED, position: { row: 9, col: 7 } },
+      { type: PieceType.ROOK, color: PieceColor.RED, position: { row: 9, col: 8 } },
+      { type: PieceType.CANNON, color: PieceColor.RED, position: { row: 7, col: 1 } },
+      { type: PieceType.CANNON, color: PieceColor.RED, position: { row: 7, col: 7 } },
+      { type: PieceType.PAWN, color: PieceColor.RED, position: { row: 6, col: 0 } },
+      { type: PieceType.PAWN, color: PieceColor.RED, position: { row: 6, col: 2 } },
+      { type: PieceType.PAWN, color: PieceColor.RED, position: { row: 6, col: 4 } },
+      { type: PieceType.PAWN, color: PieceColor.RED, position: { row: 6, col: 6 } },
+      { type: PieceType.PAWN, color: PieceColor.RED, position: { row: 6, col: 8 } }
+    ]
+    
+    // 黑方（上方，row 0-2）- 固定不变
+    const blackPieces: Piece[] = [
+      { type: PieceType.ROOK, color: PieceColor.BLACK, position: { row: 0, col: 0 } },
+      { type: PieceType.HORSE, color: PieceColor.BLACK, position: { row: 0, col: 1 } },
+      { type: PieceType.ELEPHANT, color: PieceColor.BLACK, position: { row: 0, col: 2 } },
+      { type: PieceType.ADVISOR, color: PieceColor.BLACK, position: { row: 0, col: 3 } },
+      { type: PieceType.KING, color: PieceColor.BLACK, position: { row: 0, col: 4 } },
+      { type: PieceType.ADVISOR, color: PieceColor.BLACK, position: { row: 0, col: 5 } },
+      { type: PieceType.ELEPHANT, color: PieceColor.BLACK, position: { row: 0, col: 6 } },
+      { type: PieceType.HORSE, color: PieceColor.BLACK, position: { row: 0, col: 7 } },
+      { type: PieceType.ROOK, color: PieceColor.BLACK, position: { row: 0, col: 8 } },
+      { type: PieceType.CANNON, color: PieceColor.BLACK, position: { row: 2, col: 1 } },
+      { type: PieceType.CANNON, color: PieceColor.BLACK, position: { row: 2, col: 7 } },
+      { type: PieceType.PAWN, color: PieceColor.BLACK, position: { row: 3, col: 0 } },
+      { type: PieceType.PAWN, color: PieceColor.BLACK, position: { row: 3, col: 2 } },
+      { type: PieceType.PAWN, color: PieceColor.BLACK, position: { row: 3, col: 4 } },
+      { type: PieceType.PAWN, color: PieceColor.BLACK, position: { row: 3, col: 6 } },
+      { type: PieceType.PAWN, color: PieceColor.BLACK, position: { row: 3, col: 8 } }
+    ]
+    
+    // 放置棋子
+    redPieces.forEach(piece => {
+      board[piece.position.row][piece.position.col] = piece
+    })
+    blackPieces.forEach(piece => {
+      board[piece.position.row][piece.position.col] = piece
+    })
+    
+    return board
+  }
+  
+  /**
+   * 重置游戏
+   */
+  function resetGame() {
+    logicalBoard.value = createLogicalBoard()
+    logicalTurn.value = PieceColor.RED
+    logicalMoveHistory.value = []
+    logicalLastMove.value = null
+    isCheck.value = false
+    isCheckmate.value = false
+    winner.value = undefined
+    aiSearchDepth.value = 0
+    isAiThinking.value = false
+    saveGameState()
+  }
+  
+  /**
+   * 设置玩家颜色
+   */
+  function setPlayerColor(color: PieceColor) {
+    playerColor.value = color
+    // 强制重置思考状态，防止卡死
+    isAiThinking.value = false
+    aiSearchDepth.value = 0
+    resetGame()
+  }
+  
+  /**
+   * 设置难度
+   */
+  function setDifficulty(seconds: number) {
+    difficulty.value = seconds
+    saveGameState()
+  }
+  
+  // ============ 走棋逻辑 ============
+  
+  /**
+   * 玩家移动棋子（传入视图坐标）
+   * @param viewFrom 视图层起始位置
+   * @param viewTo 视图层目标位置
+   * @returns 是否移动成功
+   */
+  function movePiece(viewFrom: Position, viewTo: Position): boolean {
+    // 转换为逻辑坐标处理
+    const logicalFrom = transformer.value.toLogical(viewFrom)
+    const logicalTo = transformer.value.toLogical(viewTo)
+    
+    return movePieceLogical(logicalFrom, logicalTo)
+  }
+  
+  /**
+   * 逻辑层移动棋子（内部使用逻辑坐标）
+   */
+  function movePieceLogical(from: Position, to: Position): boolean {
+    const piece = logicalBoard.value[from.row][from.col]
+    if (!piece) return false
+    
+    const captured = logicalBoard.value[to.row][to.col]
+    
+    // 生成标准记谱
+    const notation = ChessNotation.toNotation(
+      piece.type,
+      piece.color,
+      from,
+      to
+    )
+    
+    const move: MoveWithNotation = { 
+      from, 
+      to, 
+      piece, 
+      captured: captured || undefined,
+      notation
+    }
+    
+    // 检查是否吃掉了对方的将/帅 - 直接获胜
+    if (captured && captured.type === PieceType.KING) {
+      // 执行移动
+      logicalBoard.value[to.row][to.col] = piece
+      logicalBoard.value[from.row][from.col] = null
+      piece.position = to
+      
+      // 记录历史
+      logicalMoveHistory.value.push(move)
+      logicalLastMove.value = move
+      
+      // 直接判定胜利
+      winner.value = piece.color
+      isCheckmate.value = true
+      isCheck.value = false
+      
+      // 保存状态
+      saveGameState()
+      return true
+    }
+    
+    // 模拟移动，检查是否会导致自己的将/帅被吃（非法走法）
+    const originalPiece = logicalBoard.value[to.row][to.col]
+    logicalBoard.value[to.row][to.col] = piece
+    logicalBoard.value[from.row][from.col] = null
+    const originalPosition = { ...piece.position }
+    piece.position = to
+    
+    // 检查移动后自己的将/帅是否被将军
+    const myKingInCheck = isInCheck(piece.color)
+    
+    if (myKingInCheck) {
+      // 非法走法，恢复棋盘
+      piece.position = originalPosition
+      logicalBoard.value[from.row][from.col] = piece
+      logicalBoard.value[to.row][to.col] = originalPiece
+      return false
+    }
+    
+    // 合法走法
+    logicalMoveHistory.value.push(move)
+    logicalLastMove.value = move
+    
+    // 切换回合
+    logicalTurn.value = logicalTurn.value === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
+    
+    // 检查将军和绝杀
+    checkGameStatus()
+    
+    // 保存状态
+    saveGameState()
+    
+    return true
+  }
+  
+  /**
+   * 悔棋
+   */
+  function undoMove(): boolean {
+    if (logicalMoveHistory.value.length === 0) return false
+    
+    const moveToUndo = logicalMoveHistory.value.pop()!
+    
+    // 恢复棋子位置（使用逻辑坐标）
+    logicalBoard.value[moveToUndo.from.row][moveToUndo.from.col] = moveToUndo.piece
+    moveToUndo.piece.position = moveToUndo.from
+    
+    // 恢复被吃棋子
+    if (moveToUndo.captured) {
+      logicalBoard.value[moveToUndo.to.row][moveToUndo.to.col] = moveToUndo.captured
+    } else {
+      logicalBoard.value[moveToUndo.to.row][moveToUndo.to.col] = null
+    }
+    
+    // 切换回合
+    logicalTurn.value = logicalTurn.value === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
+    
+    // 重置游戏结束状态
+    if (winner.value !== undefined || isCheckmate.value) {
+      winner.value = undefined
+      isCheckmate.value = false
+      isCheck.value = false
+    }
+    
+    // 更新 lastMove
+    logicalLastMove.value = logicalMoveHistory.value.length > 0 
+      ? logicalMoveHistory.value[logicalMoveHistory.value.length - 1] 
+      : null
+    
+    // 更新游戏状态
+    checkGameStatus()
+    saveGameState()
+    
+    return true
+  }
+  
+  // ============ 游戏状态检查 ============
+  
+  function checkGameStatus() {
+    // 先检查双方的将/帅是否存在
+    let redKingExists = false
+    let blackKingExists = false
+    
+    for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 9; col++) {
+        const piece = logicalBoard.value[row][col]
+        if (piece && piece.type === PieceType.KING) {
+          if (piece.color === PieceColor.RED) {
+            redKingExists = true
+          } else {
+            blackKingExists = true
+          }
+        }
+      }
+    }
+    
+    // 如果某一方的将/帅不存在，游戏结束
+    if (!redKingExists) {
+      winner.value = PieceColor.BLACK
+      isCheckmate.value = true
+      isCheck.value = false
+      return
+    }
+    
+    if (!blackKingExists) {
+      winner.value = PieceColor.RED
+      isCheckmate.value = true
+      isCheck.value = false
+      return
+    }
+    
+    // 检查是否将军
+    isCheck.value = isInCheck(logicalTurn.value)
+    
+    // 检查是否绝杀
+    if (isCheck.value) {
+      isCheckmate.value = isCheckmateFunc(logicalTurn.value)
+      if (isCheckmate.value) {
+        winner.value = logicalTurn.value === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
+      }
+    } else {
+      isCheckmate.value = false
+    }
+  }
+  
+  /**
+   * 检查是否将军（使用逻辑坐标）
+   */
+  function isInCheck(color: PieceColor): boolean {
+    // 找到将/帅位置
+    let kingPosition: Position | null = null
+    for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 9; col++) {
+        const piece = logicalBoard.value[row][col]
+        if (piece && piece.type === PieceType.KING && piece.color === color) {
+          kingPosition = { row, col }
+          break
+        }
+      }
+      if (kingPosition) break
+    }
+    
+    if (!kingPosition) return false
+    
+    // 检查对方棋子是否能攻击到将/帅
+    const opponentColor = color === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
+    for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 9; col++) {
+        const piece = logicalBoard.value[row][col]
+        if (piece && piece.color === opponentColor) {
+          if (canAttack(piece, kingPosition)) {
+            return true
+          }
+        }
+      }
+    }
+    
+    return false
+  }
+  
+  /**
+   * 检查棋子是否能攻击目标位置
+   */
+  function canAttack(piece: Piece, target: Position): boolean {
+    const moves = getValidMovesLogical(piece)
+    return moves.some(move => move.row === target.row && move.col === target.col)
+  }
+  
+  /**
+   * 获取有效移动（对外暴露，传入视图坐标棋子）
+   */
+  function getValidMoves(piece: Piece): Position[] {
+    // 先找到逻辑层对应的棋子
+    const logicalPos = transformer.value.toLogical(piece.position)
+    const logicalPiece = logicalBoard.value[logicalPos.row][logicalPos.col]
+    
+    if (!logicalPiece) return []
+    
+    // 获取逻辑层的合法走法
+    const logicalMoves = getValidMovesLogical(logicalPiece)
+    
+    // 转换为视图坐标
+    return transformer.value.toViewArray(logicalMoves)
+  }
+  
+  /**
+   * 获取有效移动（内部使用逻辑坐标）
+   */
+  function getValidMovesLogical(piece: Piece): Position[] {
+    const moves: Position[] = []
+    const { row, col } = piece.position
+    
+    switch (piece.type) {
+      case PieceType.KING:
+        // 将/帅只能在九宫格内移动
+        const isInUpperPalace = row <= 2
+        const kingPalaceStart = isInUpperPalace ? 0 : 7
+        const kingPalaceEnd = isInUpperPalace ? 2 : 9
+        if (row - 1 >= kingPalaceStart && isEmptyOrEnemy(row - 1, col, piece.color)) {
+          moves.push({ row: row - 1, col })
+        }
+        if (row + 1 <= kingPalaceEnd && isEmptyOrEnemy(row + 1, col, piece.color)) {
+          moves.push({ row: row + 1, col })
+        }
+        if (col - 1 >= 3 && isEmptyOrEnemy(row, col - 1, piece.color)) {
+          moves.push({ row, col: col - 1 })
+        }
+        if (col + 1 <= 5 && isEmptyOrEnemy(row, col + 1, piece.color)) {
+          moves.push({ row, col: col + 1 })
+        }
+        break
+        
+      case PieceType.ADVISOR:
+        // 士只能斜走一格
+        const advisorInUpperPalace = row <= 2
+        const advisorPalaceStart = advisorInUpperPalace ? 0 : 7
+        const advisorPalaceEnd = advisorInUpperPalace ? 2 : 9
+        const advisorMoves = [
+          { row: row - 1, col: col - 1 },
+          { row: row - 1, col: col + 1 },
+          { row: row + 1, col: col - 1 },
+          { row: row + 1, col: col + 1 }
+        ]
+        advisorMoves.forEach(move => {
+          if (move.row >= advisorPalaceStart && move.row <= advisorPalaceEnd &&
+              move.col >= 3 && move.col <= 5 &&
+              isEmptyOrEnemy(move.row, move.col, piece.color)) {
+            moves.push(move)
+          }
+        })
+        break
+        
+      case PieceType.ELEPHANT:
+        // 象走田字，不能过河
+        const elephantInUpperHalf = row <= 4
+        const elephantMoves = [
+          { row: row - 2, col: col - 2, blockRow: row - 1, blockCol: col - 1 },
+          { row: row - 2, col: col + 2, blockRow: row - 1, blockCol: col + 1 },
+          { row: row + 2, col: col - 2, blockRow: row + 1, blockCol: col - 1 },
+          { row: row + 2, col: col + 2, blockRow: row + 1, blockCol: col + 1 }
+        ]
+        elephantMoves.forEach(move => {
+          if (move.row >= 0 && move.row <= 9 && move.col >= 0 && move.col <= 8) {
+            // 检查象眼是否被堵
+            if (!logicalBoard.value[move.blockRow][move.blockCol]) {
+              // 检查是否过河
+              if (elephantInUpperHalf && move.row <= 4) {
+                if (isEmptyOrEnemy(move.row, move.col, piece.color)) {
+                  moves.push({ row: move.row, col: move.col })
+                }
+              } else if (!elephantInUpperHalf && move.row >= 5) {
+                if (isEmptyOrEnemy(move.row, move.col, piece.color)) {
+                  moves.push({ row: move.row, col: move.col })
+                }
+              }
+            }
+          }
+        })
+        break
+        
+      case PieceType.HORSE:
+        // 马走日，检查蹩马腿
+        const horseMoves = [
+          { row: row - 2, col: col - 1, blockRow: row - 1, blockCol: col },
+          { row: row - 2, col: col + 1, blockRow: row - 1, blockCol: col },
+          { row: row - 1, col: col - 2, blockRow: row, blockCol: col - 1 },
+          { row: row - 1, col: col + 2, blockRow: row, blockCol: col + 1 },
+          { row: row + 1, col: col - 2, blockRow: row, blockCol: col - 1 },
+          { row: row + 1, col: col + 2, blockRow: row, blockCol: col + 1 },
+          { row: row + 2, col: col - 1, blockRow: row + 1, blockCol: col },
+          { row: row + 2, col: col + 1, blockRow: row + 1, blockCol: col }
+        ]
+        horseMoves.forEach(move => {
+          if (move.row >= 0 && move.row <= 9 && move.col >= 0 && move.col <= 8) {
+            // 检查马腿是否被蹩
+            if (!logicalBoard.value[move.blockRow][move.blockCol]) {
+              if (isEmptyOrEnemy(move.row, move.col, piece.color)) {
+                moves.push({ row: move.row, col: move.col })
+              }
+            }
+          }
+        })
+        break
+        
+      case PieceType.ROOK:
+        // 车走直线
+        const rookDirections = [
+          { rowDir: -1, colDir: 0 },
+          { rowDir: 1, colDir: 0 },
+          { rowDir: 0, colDir: -1 },
+          { rowDir: 0, colDir: 1 }
+        ]
+        rookDirections.forEach(dir => {
+          let newRow = row + dir.rowDir
+          let newCol = col + dir.colDir
+          while (newRow >= 0 && newRow <= 9 && newCol >= 0 && newCol <= 8) {
+            if (logicalBoard.value[newRow][newCol]) {
+              if (logicalBoard.value[newRow][newCol]!.color !== piece.color) {
+                moves.push({ row: newRow, col: newCol })
+              }
+              break
+            }
+            moves.push({ row: newRow, col: newCol })
+            newRow += dir.rowDir
+            newCol += dir.colDir
+          }
+        })
+        break
+        
+      case PieceType.CANNON:
+        // 炮走直线，隔子吃子
+        const cannonDirections = [
+          { rowDir: -1, colDir: 0 },
+          { rowDir: 1, colDir: 0 },
+          { rowDir: 0, colDir: -1 },
+          { rowDir: 0, colDir: 1 }
+        ]
+        cannonDirections.forEach(dir => {
+          let newRow = row + dir.rowDir
+          let newCol = col + dir.colDir
+          let hasJumped = false
+          while (newRow >= 0 && newRow <= 9 && newCol >= 0 && newCol <= 8) {
+            const targetPiece = logicalBoard.value[newRow][newCol]
+            if (!hasJumped) {
+              if (!targetPiece) {
+                moves.push({ row: newRow, col: newCol })
+              } else {
+                hasJumped = true
+              }
+            } else {
+              if (targetPiece) {
+                if (targetPiece.color !== piece.color) {
+                  moves.push({ row: newRow, col: newCol })
+                }
+                break
+              }
+            }
+            newRow += dir.rowDir
+            newCol += dir.colDir
+          }
+        })
+        break
+        
+      case PieceType.PAWN:
+        // 兵的移动：红方向下(row+1)，黑方向下(row+1) - 注意这是逻辑坐标
+        // 红方在逻辑坐标下方(row大)，向前走是row减小
+        // 黑方在逻辑坐标上方(row小)，向前走是row增大
+        
+        const pawnAtInitialOrRiver = (row >= 3 && row <= 6)
+        
+        if (piece.color === PieceColor.RED) {
+          // 红方兵向前是向上(row-1)
+          if (row - 1 >= 0 && isEmptyOrEnemy(row - 1, col, piece.color)) {
+            moves.push({ row: row - 1, col })
+          }
+        } else {
+          // 黑方卒向前是向下(row+1)
+          if (row + 1 <= 9 && isEmptyOrEnemy(row + 1, col, piece.color)) {
+            moves.push({ row: row + 1, col })
+          }
+        }
+        
+        // 左右移动：过河后才能
+        if (!pawnAtInitialOrRiver) {
+          if (col - 1 >= 0 && isEmptyOrEnemy(row, col - 1, piece.color)) {
+            moves.push({ row, col: col - 1 })
+          }
+          if (col + 1 <= 8 && isEmptyOrEnemy(row, col + 1, piece.color)) {
+            moves.push({ row, col: col + 1 })
+          }
+        }
+        break
+    }
+    
+    return moves
+  }
+  
+  // 检查位置是否为空或是敌方棋子
+  function isEmptyOrEnemy(row: number, col: number, color: PieceColor): boolean {
+    const target = logicalBoard.value[row][col]
+    return !target || target.color !== color
+  }
+  
+  // 检查是否绝杀
+  function isCheckmateFunc(color: PieceColor): boolean {
+    for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 9; col++) {
+        const piece = logicalBoard.value[row][col]
+        if (piece && piece.color === color) {
+          const moves = getValidMovesLogical(piece)
+          for (const move of moves) {
+            // 在目标位置创建一个临时piece对象（用于模拟移动）
+            // 注意：使用原始位置，因为getValidMovesLogical依赖piece.position
+            const tempPiece: Piece = {
+              ...piece,
+              position: { row, col }  // 保持原始位置
+            }
+            const originalPiece = logicalBoard.value[move.row][move.col]
+            
+            // 模拟移动：将tempPiece放在目标位置
+            logicalBoard.value[move.row][move.col] = tempPiece
+            logicalBoard.value[row][col] = null
+            
+            const myKingSafe = !isInCheck(color)
+            
+            // 恢复：还原原位置和原piece
+            logicalBoard.value[row][col] = piece
+            logicalBoard.value[move.row][move.col] = originalPiece
+            
+            if (myKingSafe) {
+              return false
+            }
+          }
+        }
+      }
+    }
+    return true
+  }
+
+  function getAllLegalMovesForColor(color: PieceColor): Array<{ from: Position; to: Position }> {
+    const legalMoves: Array<{ from: Position; to: Position }> = []
+
+    for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 9; col++) {
+        const piece = logicalBoard.value[row][col]
+        if (!piece || piece.color !== color) continue
+
+        const moves = getValidMovesLogical(piece)
+        for (const move of moves) {
+          const originalPiece = logicalBoard.value[move.row][move.col]
+          const originalPosition = { ...piece.position }
+
+          logicalBoard.value[move.row][move.col] = piece
+          logicalBoard.value[row][col] = null
+          piece.position = move
+
+          const isLegal = !isInCheck(color)
+
+          piece.position = originalPosition
+          logicalBoard.value[row][col] = piece
+          logicalBoard.value[move.row][move.col] = originalPiece
+
+          if (isLegal) {
+            legalMoves.push({
+              from: { row, col },
+              to: { row: move.row, col: move.col }
+            })
+          }
+        }
+      }
+    }
+
+    return legalMoves
+  }
+
+  function makeFallbackAiMove(): boolean {
+    const legalMoves = getAllLegalMovesForColor(aiColor.value)
+    if (legalMoves.length === 0) {
+      return false
+    }
+
+    // 优先选择吃子着法，避免应将时明显发呆。
+    const captureMove = legalMoves.find(({ to }) => logicalBoard.value[to.row][to.col] !== null)
+    const selectedMove = captureMove || legalMoves[0]
+
+    aiSearchDepth.value = 0
+    return movePieceLogical(selectedMove.from, selectedMove.to)
+  }
+  
+  // ============ 持久化 ============
+  
+  function saveGameState() {
+    const state = {
+      logicalBoard: logicalBoard.value,
+      logicalTurn: logicalTurn.value,
+      logicalMoveHistory: logicalMoveHistory.value,
+      isCheck: isCheck.value,
+      isCheckmate: isCheckmate.value,
+      winner: winner.value,
+      playerColor: playerColor.value,
+      difficulty: difficulty.value
+    }
+    localStorage.setItem('chessGameState', JSON.stringify(state))
+  }
+  
+  function loadGameState() {
+    const saved = localStorage.getItem('chessGameState')
+    if (saved) {
+      try {
+        const state = JSON.parse(saved)
+        logicalBoard.value = state.logicalBoard
+        logicalTurn.value = state.logicalTurn
+        logicalMoveHistory.value = state.logicalMoveHistory || []
+        logicalLastMove.value = logicalMoveHistory.value.length > 0 
+          ? logicalMoveHistory.value[logicalMoveHistory.value.length - 1] 
+          : null
+        isCheck.value = state.isCheck
+        isCheckmate.value = state.isCheckmate
+        winner.value = state.winner
+        playerColor.value = state.playerColor || PieceColor.RED
+        difficulty.value = state.difficulty || 5
+      } catch (e) {
+        console.error('Failed to load game state:', e)
+        resetGame()
+      }
+    }
+  }
+  
+  // ============ AI 通信 ============
+  
+  /**
+   * AI移动 - 调用后端API
+   * 注意：后端坐标系与前端逻辑层相反
+   * - 后端：row0=底部(红方), row9=顶部(黑方)
+   * - 前端逻辑层：row0=顶部(黑方), row9=底部(红方)
+   */
+  async function makeAiMove() {
+    // 防御性检查：如果游戏结束或不是AI回合，重置状态并返回
+    if (isGameOver.value || logicalTurn.value !== aiColor.value) {
+      if (isAiThinking.value) {
+        console.warn('AI移动取消: 游戏结束或非AI回合, isGameOver=', isGameOver.value, 'logicalTurn=', logicalTurn.value, 'aiColor=', aiColor.value)
+        isAiThinking.value = false
+      }
+      return
+    }
+    
+    isAiThinking.value = true
+    aiSearchDepth.value = 0
+    
+    try {
+      // 将逻辑棋盘转换为一维数组（发送给后端的格式）
+      // 后端会将接收到的行坐标翻转：backendRow = 9 - frontendRow
+      // 所以我们直接发送逻辑坐标即可，后端会自动处理
+      const board1D: number[] = new Array(256).fill(0)
+      for (let row = 0; row < 10; row++) {
+        for (let col = 0; col < 9; col++) {
+          // 使用简单的行优先索引（无偏移）
+          const pos = row * 16 + col
+          const piece = logicalBoard.value[row][col]
+          if (piece) {
+            let code: number
+            switch (piece.type) {
+              case PieceType.KING: code = 1; break
+              case PieceType.ADVISOR: code = 2; break
+              case PieceType.ELEPHANT: code = 3; break
+              case PieceType.HORSE: code = 4; break
+              case PieceType.ROOK: code = 5; break
+              case PieceType.CANNON: code = 6; break
+              case PieceType.PAWN: code = 7; break
+              default: code = 0
+            }
+            if (piece.color === PieceColor.BLACK) {
+              code |= 0x08
+            }
+            board1D[pos] = code
+          }
+        }
+      }
+      
+      // 设置边界哨兵（标记棋盘外的位置）
+      for (let row = 0; row < 10; row++) {
+        for (let col = 9; col < 16; col++) {
+          board1D[row * 16 + col] = 0xFF
+        }
+      }
+      for (let row = 10; row < 16; row++) {
+        for (let col = 0; col < 16; col++) {
+          board1D[row * 16 + col] = 0xFF
+        }
+      }
+      
+      const serializedMoveHistory = logicalMoveHistory.value.map(move => ({
+        fromRow: move.from.row,
+        fromCol: move.from.col,
+        toRow: move.to.row,
+        toCol: move.to.col
+      }))
+
+      const requestBody = {
+        aiColor: aiColor.value,
+        difficulty: difficulty.value,
+        board: board1D,
+        moveHistory: serializedMoveHistory
+      }
+      
+      console.log('AI请求:', { aiColor: aiColor.value, difficulty: difficulty.value })
+      
+      const response = await fetch('/api/chess/ai-move', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(requestBody)
+      })
+      
+      const data = await response.json()
+      console.log('AI响应:', data)
+
+      if (data.success && data.move) {
+        const move = data.move
+        
+        // 验证坐标有效性
+        if (typeof move.fromRow !== 'number' || typeof move.fromCol !== 'number' ||
+            typeof move.toRow !== 'number' || typeof move.toCol !== 'number') {
+          console.error('AI返回的坐标无效:', move)
+          isAiThinking.value = false
+          return
+        }
+
+        aiSearchDepth.value = data.depth || 0
+        isAiThinking.value = false
+        
+        // 后端返回的坐标是"后端坐标"（row0=红方底部）
+        // 需要转换为"前端逻辑坐标"（row0=黑方顶部）
+        const fromRow = 9 - move.fromRow
+        const fromCol = move.fromCol
+        const toRow = 9 - move.toRow
+        const toCol = move.toCol
+        
+        console.log('AI移动坐标转换:', 
+          `后端(${move.fromRow},${move.fromCol})->(${move.toRow},${move.toCol})`,
+          `前端(${fromRow},${fromCol})->(${toRow},${toCol})`
+        )
+        
+        const moved = movePieceLogical(
+          { row: fromRow, col: fromCol }, 
+          { row: toRow, col: toCol }
+        )
+
+        if (!moved) {
+          console.warn('AI返回了非法走法，使用前端兜底合法走法')
+          if (!makeFallbackAiMove()) {
+            console.error('AI兜底走法失败：当前无合法走法')
+          }
+        }
+      } else {
+        console.error('AI move failed:', data.message || '未知错误')
+        isAiThinking.value = false
+
+        if (!makeFallbackAiMove()) {
+          console.error('AI请求失败后兜底走法失败：当前无合法走法')
+        }
+      }
+    } catch (error) {
+      console.error('调用AI API失败:', error)
+      isAiThinking.value = false
+
+      if (!makeFallbackAiMove()) {
+        console.error('AI接口异常后兜底走法失败：当前无合法走法')
+      }
+    }
+  }
+  
+  return {
+    // 视图层状态（对外暴露）
+    board: viewBoard,
+    currentTurn,
+    moveHistory,
+    lastMove,
+    isCheck,
+    isCheckmate,
+    winner,
+    aiColor,
+    difficulty,
+    aiSearchDepth,
+    isAiThinking,
+    playerColor,
+    isGameOver,
+    transformer,
+    
+    // 方法
+    resetGame,
+    movePiece,
+    undoMove,
+    getValidMoves,
+    loadGameState,
+    setPlayerColor,
+    setDifficulty,
+    makeAiMove
+  }
+})
