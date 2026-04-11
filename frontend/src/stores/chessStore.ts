@@ -602,11 +602,12 @@ export const useChessStore = defineStore('chess', () => {
         break
         
       case PieceType.PAWN:
-        // 兵的移动：红方向下(row+1)，黑方向下(row+1) - 注意这是逻辑坐标
-        // 红方在逻辑坐标下方(row大)，向前走是row减小
-        // 黑方在逻辑坐标上方(row小)，向前走是row增大
-        
-        const pawnAtInitialOrRiver = (row >= 3 && row <= 6)
+        // 逻辑坐标固定为黑上红下：
+        // - 红兵向前走时 row 减小，过河后（row <= 4）才能横走
+        // - 黑卒向前走时 row 增大，过河后（row >= 5）才能横走
+        const hasCrossedRiver = piece.color === PieceColor.RED
+          ? row <= 4
+          : row >= 5
         
         if (piece.color === PieceColor.RED) {
           // 红方兵向前是向上(row-1)
@@ -621,7 +622,7 @@ export const useChessStore = defineStore('chess', () => {
         }
         
         // 左右移动：过河后才能
-        if (!pawnAtInitialOrRiver) {
+        if (hasCrossedRiver) {
           if (col - 1 >= 0 && isEmptyOrEnemy(row, col - 1, piece.color)) {
             moves.push({ row, col: col - 1 })
           }
