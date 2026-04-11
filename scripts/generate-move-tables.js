@@ -276,18 +276,18 @@ function generatePawnMoves() {
     const row = Math.floor(pos / 16) - 1;
     const col = (pos % 16) - 1;
     
-    // 红方：向下移动 (row+1)
+    // 红方：向上移动 (row-1)
     const redMoves = [];
-    if (row + 1 <= 9) redMoves.push(pos + 16);  // 向前
-    if (row >= 5) {  // 过河后 (row 5-9)
+    if (row - 1 >= 0) redMoves.push(pos - 16);  // 向前
+    if (row <= 4) {  // 过河后 (row 0-4)
       if (col - 1 >= 0) redMoves.push(pos - 1);  // 左
       if (col + 1 <= 8) redMoves.push(pos + 1);  // 右
     }
     
-    // 黑方：向上移动 (row-1)
+    // 黑方：向下移动 (row+1)
     const blackMoves = [];
-    if (row - 1 >= 0) blackMoves.push(pos - 16);  // 向前
-    if (row <= 4) {  // 过河后 (row 0-4)
+    if (row + 1 <= 9) blackMoves.push(pos + 16);  // 向前
+    if (row >= 5) {  // 过河后 (row 5-9)
       if (col - 1 >= 0) blackMoves.push(pos - 1);  // 左
       if (col + 1 <= 8) blackMoves.push(pos + 1);  // 右
     }
