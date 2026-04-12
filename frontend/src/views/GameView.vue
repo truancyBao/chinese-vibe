@@ -36,7 +36,7 @@ const notificationMeta = computed(() => {
     return {
       icon: '将',
       title: '将军',
-      detail: '主将受攻，请立即应对。',
+      detail: '将军',
       tone: 'check'
     }
   }
