@@ -33,4 +33,4 @@ backend/target/
 # Runtime / env
 .env
 .env.*
-.codex/
+.codex
