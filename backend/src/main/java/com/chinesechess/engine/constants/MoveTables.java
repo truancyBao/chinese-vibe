@@ -4938,16 +4938,17 @@ public class MoveTables {
     
     /**
      * 初始化兵/卒走法表
-     * 红方兵从下方出发，向前走是行号减少（-16）
-     * 黑方卒从上方出发，向前走是行号增加（+16）
+     * 该引擎坐标系中：
+     * - 红方在上半区（row 0-4），向前走是行号增加（+16）
+     * - 黑方在下半区（row 5-9），向前走是行号减少（-16）
      */
     private static void initializePawnMoves() {
         for (int pos = VALID_START; pos <= VALID_END; pos++) {
-            int row = pos >> 4;  // 行号 (0-15)
+            int row = (pos >> 4) - 1;  // 逻辑行号 (0-9)
             int col = pos & 0x0F; // 列号 (0-15)
             
-            // 只处理有效棋盘区域（列1-9）
-            if (col < 1 || col > 9) continue;
+            // 只处理有效棋盘区域（列1-9，行0-9）
+            if (col < 1 || col > 9 || row < 0 || row > 9) continue;
             
             // 红方兵走法 [0] = 红方, [1] = 黑方
             short[] redMoves = new short[3];  // 最多3个方向
@@ -4958,18 +4959,17 @@ public class MoveTables {
             int blackCount = 0;
             
             // 红方兵移动规则：
-            // - 在5-9行（下半区，未过河）：只能向前走（行号-1）
-            // - 在0-4行（上半区，已过河）：可以前、左、右
-            // 红方向前走是向上（-16）
+            // - 在0-4行（己方半区，未过河）：只能向前走（行号+1）
+            // - 在5-9行（对方半区，已过河）：可以前、左、右
             if (row >= 0 && row <= 9) {
-                // 向前走（向上）
-                int forward = pos - 16;
-                if (forward >= VALID_START) {
+                // 向前走（向下）
+                int forward = pos + 16;
+                if (row < 9) {
                     redMoves[redCount++] = (short) forward;
                 }
                 
-                // 已过河（row <= 4）可以左右移动
-                if (row <= 4) {
+                // 已过河（row >= 5）可以左右移动
+                if (row >= 5) {
                     // 向左
                     if (col > 1) {
                         redMoves[redCount++] = (short) (pos - 1);
@@ -4982,18 +4982,17 @@ public class MoveTables {
             }
             
             // 黑方卒移动规则：
-            // - 在0-4行（上半区，未过河）：只能向前走（行号+1）
-            // - 在5-9行（下半区，已过河）：可以前、左、右
-            // 黑方向前走是向下（+16）
+            // - 在5-9行（己方半区，未过河）：只能向前走（行号-1）
+            // - 在0-4行（对方半区，已过河）：可以前、左、右
             if (row >= 0 && row <= 9) {
-                // 向前走（向下）
-                int forward = pos + 16;
-                if (forward <= VALID_END) {
+                // 向前走（向上）
+                int forward = pos - 16;
+                if (row > 0) {
                     blackMoves[blackCount++] = (short) forward;
                 }
                 
-                // 已过河（row >= 5）可以左右移动
-                if (row >= 5) {
+                // 已过河（row <= 4）可以左右移动
+                if (row <= 4) {
                     // 向左
                     if (col > 1) {
                         blackMoves[blackCount++] = (short) (pos - 1);
@@ -5033,7 +5032,7 @@ public class MoveTables {
         };
         
         for (int pos = VALID_START; pos <= VALID_END; pos++) {
-            int row = pos >> 4;
+            int row = (pos >> 4) - 1;
             int col = pos & 0x0F;
             
             // 只处理有效棋盘区域（列1-9，行0-9）
@@ -5049,8 +5048,8 @@ public class MoveTables {
                 
                 // 检查目标位置是否在棋盘内
                 if (newRow >= 0 && newRow <= 9 && newCol >= 1 && newCol <= 9) {
-                    int to = (newRow << 4) | newCol;
-                    int block = (blockRow << 4) | blockCol;
+                    int to = ((newRow + 1) << 4) | newCol;
+                    int block = ((blockRow + 1) << 4) | blockCol;
                     moves.add(new short[] {(short) to, (short) block});
                 }
             }

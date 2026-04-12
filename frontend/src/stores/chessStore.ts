@@ -402,6 +402,10 @@ export const useChessStore = defineStore('chess', () => {
     }
     
     if (!kingPosition) return false
+
+    if (isFacingOpponentKing(kingPosition, color)) {
+      return true
+    }
     
     // 检查对方棋子是否能攻击到将/帅
     const opponentColor = color === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
@@ -423,8 +427,53 @@ export const useChessStore = defineStore('chess', () => {
    * 检查棋子是否能攻击目标位置
    */
   function canAttack(piece: Piece, target: Position): boolean {
+    if (piece.type === PieceType.KING) {
+      if (piece.position.col === target.col) {
+        const step = piece.position.row < target.row ? 1 : -1
+        let currentRow = piece.position.row + step
+        while (currentRow !== target.row) {
+          if (logicalBoard.value[currentRow][target.col]) {
+            return false
+          }
+          currentRow += step
+        }
+        return true
+      }
+    }
+
     const moves = getValidMovesLogical(piece)
     return moves.some(move => move.row === target.row && move.col === target.col)
+  }
+
+  function isFacingOpponentKing(kingPosition: Position, color: PieceColor): boolean {
+    const opponentColor = color === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
+    let opponentKingPosition: Position | null = null
+
+    for (let row = 0; row < 10; row++) {
+      for (let col = 0; col < 9; col++) {
+        const piece = logicalBoard.value[row][col]
+        if (piece && piece.type === PieceType.KING && piece.color === opponentColor) {
+          opponentKingPosition = { row, col }
+          break
+        }
+      }
+      if (opponentKingPosition) break
+    }
+
+    if (!opponentKingPosition || opponentKingPosition.col !== kingPosition.col) {
+      return false
+    }
+
+    const startRow = Math.min(kingPosition.row, opponentKingPosition.row) + 1
+    const endRow = Math.max(kingPosition.row, opponentKingPosition.row)
+
+    for (let row = startRow; row < endRow; row++) {
+      if (logicalBoard.value[row][kingPosition.col]) {
+        return false
+      }
+    }
+
+    return true
   }
   
   /**
