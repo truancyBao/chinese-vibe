@@ -17,6 +17,7 @@ import com.chinesechess.engine.config.SearchConfig;
  */
 @Component
 public class TranspositionTable {
+    private static final int DEFAULT_TABLE_SIZE = 1_000_000;
     
     // 分数类型常量
     public static final byte EXACT = 0;
@@ -52,7 +53,7 @@ public class TranspositionTable {
     private long storeCount = 0;
     
     public TranspositionTable(SearchConfig config) {
-        this.size = config.getTranspositionTableSize();
+        this.size = config.getTranspositionTableSize() > 0 ? config.getTranspositionTableSize() : DEFAULT_TABLE_SIZE;
         this.table = new TTEntry[size];
         
         // 预创建条目对象（避免搜索时频繁GC）
@@ -71,7 +72,7 @@ public class TranspositionTable {
         if (!enabled) return null;
         
         probeCount++;
-        int index = (int) (hash & (size - 1));  // 取模（size必须是2的幂）
+        int index = getIndex(hash);
         TTEntry entry = table[index];
         
         // 验证哈希匹配且深度足够
@@ -94,25 +95,10 @@ public class TranspositionTable {
     public void store(long hash, int depth, byte flag, int score, int bestMove) {
         if (!enabled) return;
         
-        int index = (int) (hash & (size - 1));
+        int index = getIndex(hash);
         TTEntry existing = table[index];
         
-        // 替换策略：更深的、更新的条目优先
-        boolean shouldReplace = false;
-        
-        if (existing.hash == 0) {
-            // 空槽位
-            shouldReplace = true;
-        } else if (existing.age < currentAge) {
-            // 旧世代条目
-            shouldReplace = true;
-        } else if (depth > existing.depth) {
-            // 更深深度的条目
-            shouldReplace = true;
-        } else if (depth == existing.depth && flag == EXACT) {
-            // 相同深度，精确分数优先
-            shouldReplace = true;
-        }
+        boolean shouldReplace = shouldReplace(existing, hash, depth, flag);
         
         if (shouldReplace) {
             existing.hash = hash;
@@ -124,19 +110,80 @@ public class TranspositionTable {
             storeCount++;
         }
     }
+
+    public void newSearch() {
+        currentAge++;
+        if (currentAge < 0) {
+            currentAge = 0;
+            for (TTEntry entry : table) {
+                entry.hash = 0;
+                entry.depth = 0;
+                entry.flag = 0;
+                entry.score = 0;
+                entry.bestMove = 0;
+                entry.age = 0;
+            }
+        }
+    }
     
     /**
      * 清空置换表
      */
     public void clear() {
-        currentAge++;
-        // 如果世代溢出，清空整个表
-        if (currentAge < 0) {
-            currentAge = 0;
-            for (TTEntry entry : table) {
-                entry.hash = 0;
-            }
+        currentAge = 0;
+        for (TTEntry entry : table) {
+            entry.hash = 0;
+            entry.depth = 0;
+            entry.flag = 0;
+            entry.score = 0;
+            entry.bestMove = 0;
+            entry.age = 0;
         }
+    }
+
+    private int getIndex(long hash) {
+        int mixed = (int) (hash ^ (hash >>> 32));
+        return Math.floorMod(mixed, size);
+    }
+
+    private boolean shouldReplace(TTEntry existing, long hash, int depth, byte flag) {
+        if (existing.hash == 0) {
+            return true;
+        }
+
+        if (existing.hash == hash) {
+            if (depth > existing.depth) {
+                return true;
+            }
+            if (depth == existing.depth && flagPriority(flag) >= flagPriority(existing.flag)) {
+                return true;
+            }
+            return false;
+        }
+
+        if (Short.compareUnsigned(existing.age, currentAge) != 0) {
+            return true;
+        }
+
+        if (depth > existing.depth) {
+            return true;
+        }
+
+        if (depth == existing.depth && flagPriority(flag) > flagPriority(existing.flag)) {
+            return true;
+        }
+
+        return false;
+    }
+
+    private int flagPriority(byte flag) {
+        if (flag == EXACT) {
+            return 3;
+        }
+        if (flag == LOWER) {
+            return 2;
+        }
+        return 1;
     }
     
     /**

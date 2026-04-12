@@ -46,6 +46,69 @@ public class SearchEngine {
     
     // 吃子价值表（MVV-LVA）
     private static final int[] MVV_VALUE = {0, 10000, 20, 20, 40, 90, 45, 10};
+    private static final int[] FILE_CONTROL_BONUS = {0, 2, 4, 6, 8, 6, 4, 2, 0};
+    private static final int[] ADVANCE_BONUS_RED = {0, 2, 4, 6, 10, 16, 22, 28, 34, 40};
+    private static final int[] ADVANCE_BONUS_BLACK = {40, 34, 28, 22, 16, 10, 6, 4, 2, 0};
+    private static final int[][] PAWN_PST = {
+        {0, 0, 2, 4, 6, 4, 2, 0, 0},
+        {0, 1, 3, 5, 7, 5, 3, 1, 0},
+        {1, 2, 4, 6, 8, 6, 4, 2, 1},
+        {2, 4, 6, 8, 10, 8, 6, 4, 2},
+        {4, 6, 8, 12, 16, 12, 8, 6, 4},
+        {6, 8, 10, 14, 18, 14, 10, 8, 6},
+        {8, 10, 12, 16, 20, 16, 12, 10, 8},
+        {10, 12, 14, 18, 22, 18, 14, 12, 10},
+        {12, 14, 16, 20, 24, 20, 16, 14, 12},
+        {14, 16, 18, 22, 26, 22, 18, 16, 14}
+    };
+    private static final int[][] HORSE_PST = {
+        {4, 8, 10, 12, 12, 12, 10, 8, 4},
+        {8, 12, 16, 18, 18, 18, 16, 12, 8},
+        {10, 16, 20, 22, 24, 22, 20, 16, 10},
+        {12, 18, 22, 26, 28, 26, 22, 18, 12},
+        {12, 18, 24, 28, 30, 28, 24, 18, 12},
+        {12, 18, 24, 28, 30, 28, 24, 18, 12},
+        {12, 18, 22, 26, 28, 26, 22, 18, 12},
+        {10, 16, 20, 22, 24, 22, 20, 16, 10},
+        {8, 12, 16, 18, 18, 18, 16, 12, 8},
+        {4, 8, 10, 12, 12, 12, 10, 8, 4}
+    };
+    private static final int[][] ROOK_PST = {
+        {8, 10, 12, 14, 16, 14, 12, 10, 8},
+        {10, 12, 14, 16, 18, 16, 14, 12, 10},
+        {12, 14, 16, 18, 20, 18, 16, 14, 12},
+        {14, 16, 18, 20, 22, 20, 18, 16, 14},
+        {14, 16, 18, 22, 26, 22, 18, 16, 14},
+        {14, 16, 18, 22, 26, 22, 18, 16, 14},
+        {14, 16, 18, 20, 22, 20, 18, 16, 14},
+        {12, 14, 16, 18, 20, 18, 16, 14, 12},
+        {10, 12, 14, 16, 18, 16, 14, 12, 10},
+        {8, 10, 12, 14, 16, 14, 12, 10, 8}
+    };
+    private static final int[][] CANNON_PST = {
+        {6, 8, 10, 12, 12, 12, 10, 8, 6},
+        {8, 10, 12, 14, 16, 14, 12, 10, 8},
+        {10, 12, 14, 18, 20, 18, 14, 12, 10},
+        {10, 12, 16, 20, 22, 20, 16, 12, 10},
+        {8, 10, 14, 18, 22, 18, 14, 10, 8},
+        {8, 10, 14, 18, 22, 18, 14, 10, 8},
+        {10, 12, 16, 20, 22, 20, 16, 12, 10},
+        {10, 12, 14, 18, 20, 18, 14, 12, 10},
+        {8, 10, 12, 14, 16, 14, 12, 10, 8},
+        {6, 8, 10, 12, 12, 12, 10, 8, 6}
+    };
+    private static final int[][] KING_PST = {
+        {0, 0, 0, 10, 14, 10, 0, 0, 0},
+        {0, 0, 0, 12, 16, 12, 0, 0, 0},
+        {0, 0, 0, 10, 14, 10, 0, 0, 0},
+        {0, 0, 0, 4, 8, 4, 0, 0, 0},
+        {0, 0, 0, 2, 6, 2, 0, 0, 0},
+        {0, 0, 0, 0, 4, 0, 0, 0, 0},
+        {0, 0, 0, -2, 0, -2, 0, 0, 0},
+        {0, 0, 0, -4, -2, -4, 0, 0, 0},
+        {0, 0, 0, -6, -4, -6, 0, 0, 0},
+        {0, 0, 0, -8, -6, -8, 0, 0, 0}
+    };
     
     public static class SearchResult {
         public final int from;
@@ -111,6 +174,7 @@ public class SearchEngine {
         this.bestMove = null;
         this.bestScore = Integer.MIN_VALUE;
         rebuildPositionHistory(historyMoves);
+        transpositionTable.newSearch();
         
         // 清空统计
         transpositionTable.resetStats();
@@ -147,11 +211,7 @@ public class SearchEngine {
                     }
                     
                     byte captured = board.makeMove(move);
-                    if (board.isInCheck(aiColor)) {
-                        board.unmakeMove(move, captured);
-                        continue;
-                    }
-                     int score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE, 
+                    int score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE, 
                                         oppositeColor(aiColor));
                     board.unmakeMove(move, captured);
                     
@@ -198,10 +258,6 @@ public class SearchEngine {
 
             for (BitBoard.Move move : moveBuffer) {
                 byte captured = board.makeMove(move);
-                if (board.isInCheck(aiColor)) {
-                    board.unmakeMove(move, captured);
-                    continue;
-                }
                 int score = -negamax(board, currentSearchDepth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE, 
                                     oppositeColor(aiColor));
                 board.unmakeMove(move, captured);
@@ -312,10 +368,6 @@ public class SearchEngine {
         
         for (BitBoard.Move move : moves) {
             byte captured = board.makeMove(move);
-            if (board.isInCheck(color)) {
-                board.unmakeMove(move, captured);
-                continue;
-            }
             int score = -negamax(board, depth - 1, -beta, -alpha, oppositeColor(color));
             board.unmakeMove(move, captured);
             
@@ -477,6 +529,8 @@ public class SearchEngine {
             score += (int) historyHeuristic.getScore(color, move.from, move.to) / 100;
         }
 
+        score += getPositionalMoveOrderingScore(board, move, color);
+
         return score;
     }
     
@@ -501,43 +555,316 @@ public class SearchEngine {
      */
     private int evaluate(BitBoard board, PieceColor color) {
         int score = 0;
-        int redCount = 0, blackCount = 0;
-        int redValue = 0, blackValue = 0;
+        int remainingMajorPieces = 0;
+        int redPawnCount = 0;
+        int blackPawnCount = 0;
         
         for (int pos = MoveTables.VALID_START; pos <= MoveTables.VALID_END; pos++) {
             byte piece = board.getPiece(pos);
-            // 跳过空位和边界哨兵
-            if (piece == MoveTables.EMPTY || piece == MoveTables.SENTINEL) continue;
+            if (piece == MoveTables.EMPTY || piece == MoveTables.SENTINEL) {
+                continue;
+            }
             
             int type = BitBoard.getType(piece);
             if (type < 0 || type >= MoveTables.PIECE_VALUES.length) {
                 log.warn("非法棋子类型: pos={}, piece={}, type={}", pos, piece, type);
                 continue;
             }
-            int value = MoveTables.PIECE_VALUES[type];
-            
-            // 棋子基础价值
-            if (BitBoard.isRed(piece)) {
-                score += value;
-                redValue += value;
-                redCount++;
-            } else {
-                score -= value;
-                blackValue += value;
-                blackCount++;
+
+            int row = BitBoard.row(pos);
+            int col = BitBoard.col(pos);
+            PieceColor pieceColor = BitBoard.getColor(piece);
+            int pieceScore = MoveTables.PIECE_VALUES[type];
+            pieceScore += getPieceSquareScore(type, pieceColor, row, col);
+            pieceScore += getMobilityScore(board, pos, piece, row, col);
+
+            if (type == PieceType.PAWN.ordinal() + 1) {
+                pieceScore += getPawnStructureScore(board, pos, pieceColor, row, col);
+                if (pieceColor == PieceColor.RED) {
+                    redPawnCount++;
+                } else {
+                    blackPawnCount++;
+                }
             }
-            
-            // TODO: 添加位置价值（PST）
+
+            if (type == PieceType.ROOK.ordinal() + 1
+                || type == PieceType.HORSE.ordinal() + 1
+                || type == PieceType.CANNON.ordinal() + 1) {
+                remainingMajorPieces++;
+            }
+
+            if (pieceColor == PieceColor.RED) {
+                score += pieceScore;
+            } else {
+                score -= pieceScore;
+            }
         }
+
+        int endgameWeight = Math.max(0, 8 - remainingMajorPieces);
+        score += getAdvancedPawnPressure(board, PieceColor.RED, redPawnCount, endgameWeight);
+        score -= getAdvancedPawnPressure(board, PieceColor.BLACK, blackPawnCount, endgameWeight);
+        score += getKingSafetyScore(board, PieceColor.RED, endgameWeight);
+        score -= getKingSafetyScore(board, PieceColor.BLACK, endgameWeight);
         
-        // 调试输出：仅在根节点打印
         if (currentDepth <= 1) {
-            log.info("评估: 红方{}子/{}分, 黑方{}子/{}分, 原始分数={}, 视角={}", 
-                redCount, redValue, blackCount, blackValue, score, color);
+            log.debug("评估原始分数={}, 视角={}", score, color);
         }
         
-        // 从当前方的视角返回分数
         return (color == PieceColor.RED) ? score : -score;
+    }
+
+    private int getPositionalMoveOrderingScore(BitBoard board, BitBoard.Move move, PieceColor color) {
+        if (BitBoard.getType(move.piece) != PieceType.PAWN.ordinal() + 1) {
+            return 0;
+        }
+
+        int fromRow = BitBoard.row(move.from);
+        int fromCol = BitBoard.col(move.from);
+        int toRow = BitBoard.row(move.to);
+        int toCol = BitBoard.col(move.to);
+
+        if (!isCrossedRiver(color, fromRow)) {
+            return 0;
+        }
+
+        int score = 0;
+        if (fromRow == toRow) {
+            score += 12;
+            score += FILE_CONTROL_BONUS[toCol];
+        }
+        if (Math.abs(toCol - 4) < Math.abs(fromCol - 4)) {
+            score += 8;
+        }
+        score += Math.max(0, getPieceSquareScore(PieceType.PAWN.ordinal() + 1, color, toRow, toCol)
+            - getPieceSquareScore(PieceType.PAWN.ordinal() + 1, color, fromRow, fromCol)) / 2;
+        return score;
+    }
+
+    private int getPieceSquareScore(int pieceType, PieceColor color, int row, int col) {
+        int tableRow = color == PieceColor.RED ? row : mirrorRow(row);
+        return switch (pieceType) {
+            case 1 -> KING_PST[tableRow][col];
+            case 4 -> HORSE_PST[tableRow][col];
+            case 5 -> ROOK_PST[tableRow][col];
+            case 6 -> CANNON_PST[tableRow][col];
+            case 7 -> PAWN_PST[tableRow][col];
+            default -> 0;
+        };
+    }
+
+    private int getPawnStructureScore(BitBoard board, int pos, PieceColor color, int row, int col) {
+        int score = FILE_CONTROL_BONUS[col];
+        score += color == PieceColor.RED ? ADVANCE_BONUS_RED[row] : ADVANCE_BONUS_BLACK[row];
+
+        if (isCrossedRiver(color, row)) {
+            score += 18;
+
+            int lateralFreedom = 0;
+            if (board.getPiece(pos - 1) == MoveTables.EMPTY) {
+                lateralFreedom++;
+            }
+            if (board.getPiece(pos + 1) == MoveTables.EMPTY) {
+                lateralFreedom++;
+            }
+            score += lateralFreedom * 6;
+        }
+
+        if (isFriendlyPawn(board.getPiece(pos - 1), color) || isFriendlyPawn(board.getPiece(pos + 1), color)) {
+            score += 10;
+        }
+
+        return score;
+    }
+
+    private int getMobilityScore(BitBoard board, int pos, byte piece, int row, int col) {
+        int type = BitBoard.getType(piece);
+        return switch (type) {
+            case 4 -> getHorseMobility(board, pos) * 4;
+            case 5 -> getSlidingMobility(board, pos, new int[]{-16, 16, -1, 1}) * 2;
+            case 6 -> getCannonMobility(board, pos) * 2;
+            case 1 -> getKingMobility(row, col) * 2;
+            default -> 0;
+        };
+    }
+
+    private int getHorseMobility(BitBoard board, int pos) {
+        short[][] moves = MoveTables.HORSE_MOVES[pos];
+        if (moves == null) {
+            return 0;
+        }
+
+        int mobility = 0;
+        for (short[] move : moves) {
+            if (move == null || move.length < 2) {
+                continue;
+            }
+            if (board.getPiece(move[1]) == MoveTables.EMPTY) {
+                byte targetPiece = board.getPiece(move[0]);
+                if (targetPiece == MoveTables.EMPTY || BitBoard.isRed(targetPiece) != BitBoard.isRed(board.getPiece(pos))) {
+                    mobility++;
+                }
+            }
+        }
+        return mobility;
+    }
+
+    private int getSlidingMobility(BitBoard board, int pos, int[] deltas) {
+        int mobility = 0;
+        boolean isRed = BitBoard.isRed(board.getPiece(pos));
+        for (int delta : deltas) {
+            int current = pos;
+            while (true) {
+                current += delta;
+                byte target = board.getPiece(current);
+                if (target == MoveTables.SENTINEL) {
+                    break;
+                }
+                if (target == MoveTables.EMPTY) {
+                    mobility++;
+                    continue;
+                }
+                if (BitBoard.isRed(target) != isRed) {
+                    mobility++;
+                }
+                break;
+            }
+        }
+        return mobility;
+    }
+
+    private int getCannonMobility(BitBoard board, int pos) {
+        int mobility = 0;
+        boolean isRed = BitBoard.isRed(board.getPiece(pos));
+        int[] deltas = {-16, 16, -1, 1};
+        for (int delta : deltas) {
+            int current = pos;
+            boolean hasScreen = false;
+            while (true) {
+                current += delta;
+                byte target = board.getPiece(current);
+                if (target == MoveTables.SENTINEL) {
+                    break;
+                }
+                if (!hasScreen) {
+                    if (target == MoveTables.EMPTY) {
+                        mobility++;
+                    } else {
+                        hasScreen = true;
+                    }
+                } else if (target != MoveTables.EMPTY) {
+                    if (BitBoard.isRed(target) != isRed) {
+                        mobility++;
+                    }
+                    break;
+                }
+            }
+        }
+        return mobility;
+    }
+
+    private int getKingMobility(int row, int col) {
+        int mobility = 0;
+        if (row > 0) {
+            mobility++;
+        }
+        if (row < 9) {
+            mobility++;
+        }
+        if (col > 3) {
+            mobility++;
+        }
+        if (col < 5) {
+            mobility++;
+        }
+        return mobility;
+    }
+
+    private int getAdvancedPawnPressure(BitBoard board, PieceColor color, int pawnCount, int endgameWeight) {
+        if (pawnCount == 0) {
+            return 0;
+        }
+
+        int pressure = 0;
+        int enemyKingPos = board.getKingPos(oppositeColor(color));
+        int enemyKingCol = BitBoard.col(enemyKingPos);
+        int enemyKingRow = BitBoard.row(enemyKingPos);
+
+        for (int pos = MoveTables.VALID_START; pos <= MoveTables.VALID_END; pos++) {
+            byte piece = board.getPiece(pos);
+            if (!isFriendlyPawn(piece, color)) {
+                continue;
+            }
+
+            int row = BitBoard.row(pos);
+            int col = BitBoard.col(pos);
+            if (isCrossedRiver(color, row)) {
+                pressure += 6 + endgameWeight;
+            }
+            if (Math.abs(col - enemyKingCol) <= 1) {
+                pressure += 4 + endgameWeight;
+            }
+            if (Math.abs(row - enemyKingRow) <= 2) {
+                pressure += 3 + endgameWeight;
+            }
+        }
+
+        return pressure;
+    }
+
+    private int getKingSafetyScore(BitBoard board, PieceColor color, int endgameWeight) {
+        int kingPos = board.getKingPos(color);
+        int row = BitBoard.row(kingPos);
+        int col = BitBoard.col(kingPos);
+        int score = 24;
+
+        int guards = 0;
+        for (int delta : new int[]{-16, 16, -1, 1, -17, -15, 15, 17}) {
+            byte neighbor = board.getPiece(kingPos + delta);
+            if (neighbor == MoveTables.SENTINEL || neighbor == MoveTables.EMPTY) {
+                continue;
+            }
+            if (BitBoard.getColor(neighbor) == color) {
+                guards++;
+            }
+        }
+        score += guards * 6;
+
+        if (board.isInCheck(color)) {
+            score -= 40;
+        }
+        if (board.isAttacked(kingPos + 1, color) && col < 5) {
+            score -= 8;
+        }
+        if (board.isAttacked(kingPos - 1, color) && col > 3) {
+            score -= 8;
+        }
+        if (board.isAttacked(kingPos + (color == PieceColor.RED ? 16 : -16), color)) {
+            score -= 10;
+        }
+
+        if (color == PieceColor.RED && row > 1) {
+            score -= (row - 1) * Math.max(1, endgameWeight);
+        }
+        if (color == PieceColor.BLACK && row < 8) {
+            score -= (8 - row) * Math.max(1, endgameWeight);
+        }
+
+        return score;
+    }
+
+    private boolean isCrossedRiver(PieceColor color, int row) {
+        return color == PieceColor.RED ? row >= 5 : row <= 4;
+    }
+
+    private int mirrorRow(int row) {
+        return 9 - row;
+    }
+
+    private boolean isFriendlyPawn(byte piece, PieceColor color) {
+        return piece != MoveTables.EMPTY
+            && piece != MoveTables.SENTINEL
+            && BitBoard.getType(piece) == PieceType.PAWN.ordinal() + 1
+            && BitBoard.getColor(piece) == color;
     }
     
     /**
