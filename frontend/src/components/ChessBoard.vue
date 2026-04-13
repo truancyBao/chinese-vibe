@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useChessStore } from '@/stores/chessStore'
 import type { Position, Piece } from '@/types/chess'
 
@@ -13,6 +13,10 @@ const validViewMoves = ref<Position[]>([])
 const isShaking = ref(false)
 const shakePosition = ref<Position | null>(null)
 const isSelectedPieceShaking = ref(false)
+const landingEffect = ref<Position | null>(null)
+const captureEffect = ref<Position | null>(null)
+let landingEffectTimer: number | null = null
+let captureEffectTimer: number | null = null
 
 // 棋盘样式
 const boardStyle = {
@@ -295,6 +299,30 @@ function getValidMoveStyle(move: Position) {
   }
 }
 
+function triggerLandingEffect(position: Position, isCapture: boolean) {
+  landingEffect.value = { ...position }
+  if (landingEffectTimer !== null) {
+    clearTimeout(landingEffectTimer)
+  }
+  landingEffectTimer = window.setTimeout(() => {
+    landingEffect.value = null
+    landingEffectTimer = null
+  }, 420)
+
+  if (!isCapture) {
+    return
+  }
+
+  captureEffect.value = { ...position }
+  if (captureEffectTimer !== null) {
+    clearTimeout(captureEffectTimer)
+  }
+  captureEffectTimer = window.setTimeout(() => {
+    captureEffect.value = null
+    captureEffectTimer = null
+  }, 520)
+}
+
 // 监听回合变化，检查是否轮到AI
 watch(() => chessStore.currentTurn, () => {
   checkAiMove()
@@ -306,8 +334,27 @@ watch(() => chessStore.playerColor, () => {
   validViewMoves.value = []
 })
 
+watch(
+  () => chessStore.lastMove,
+  (move) => {
+    if (!move) {
+      return
+    }
+    triggerLandingEffect(move.to, Boolean(move.captured))
+  }
+)
+
 onMounted(() => {
   checkAiMove()
+})
+
+onUnmounted(() => {
+  if (landingEffectTimer !== null) {
+    clearTimeout(landingEffectTimer)
+  }
+  if (captureEffectTimer !== null) {
+    clearTimeout(captureEffectTimer)
+  }
 })
 
 function checkAiMove() {
@@ -374,6 +421,29 @@ function checkAiMove() {
         }"
       />
     </template>
+
+    <div
+      v-if="landingEffect"
+      class="impact-effect landing-effect"
+      :style="{
+        left: `${landingEffect.col * 56 + 18 - 30}px`,
+        top: `${landingEffect.row * 56 + 18 - 30}px`
+      }"
+    />
+
+    <div
+      v-if="captureEffect"
+      class="impact-effect capture-effect"
+      :style="{
+        left: `${captureEffect.col * 56 + 18 - 40}px`,
+        top: `${captureEffect.row * 56 + 18 - 40}px`
+      }"
+    >
+      <span class="capture-spark spark-a"></span>
+      <span class="capture-spark spark-b"></span>
+      <span class="capture-spark spark-c"></span>
+      <span class="capture-spark spark-d"></span>
+    </div>
     
     <!-- 棋子 -->
     <div
@@ -531,6 +601,62 @@ function checkAiMove() {
   pointer-events: none;
 }
 
+.impact-effect {
+  position: absolute;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.landing-effect {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  border: 2px solid rgba(21, 128, 61, 0.55);
+  background: radial-gradient(circle, rgba(187, 247, 208, 0.32) 0%, rgba(34, 197, 94, 0.18) 38%, transparent 72%);
+  box-shadow: 0 0 20px rgba(34, 197, 94, 0.24);
+  animation: landingPulse 0.42s ease-out forwards;
+}
+
+.capture-effect {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(254, 226, 226, 0.68) 0%, rgba(248, 113, 113, 0.34) 32%, rgba(220, 38, 38, 0.14) 55%, transparent 74%);
+  box-shadow: 0 0 24px rgba(220, 38, 38, 0.3);
+  animation: captureFlash 0.52s ease-out forwards;
+}
+
+.capture-spark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 24px;
+  margin-left: -2px;
+  margin-top: -12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 251, 235, 0.96) 0%, rgba(248, 113, 113, 0.88) 55%, rgba(185, 28, 28, 0) 100%);
+  animation: sparkBurst 0.52s ease-out forwards;
+  transform-origin: center center;
+  --spark-rotate: 0deg;
+}
+
+.spark-a {
+  --spark-rotate: 0deg;
+}
+
+.spark-b {
+  --spark-rotate: 45deg;
+}
+
+.spark-c {
+  --spark-rotate: 90deg;
+}
+
+.spark-d {
+  --spark-rotate: 135deg;
+}
+
 /* 移动标记动画 */
 .move-marker {
   border-radius: 999px;
@@ -557,6 +683,47 @@ function checkAiMove() {
   50% {
     opacity: 1;
     transform: scale(1.05);
+  }
+}
+
+@keyframes landingPulse {
+  0% {
+    opacity: 0.88;
+    transform: scale(0.45);
+  }
+  70% {
+    opacity: 0.56;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.32);
+  }
+}
+
+@keyframes captureFlash {
+  0% {
+    opacity: 0.96;
+    transform: scale(0.38);
+  }
+  35% {
+    opacity: 0.9;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+@keyframes sparkBurst {
+  0% {
+    opacity: 0.96;
+    transform: rotate(var(--spark-rotate)) translateY(0) scaleY(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--spark-rotate)) translateY(-22px) scaleY(1.2);
   }
 }
 
