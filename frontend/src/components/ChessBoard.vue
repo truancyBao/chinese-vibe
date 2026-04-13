@@ -192,6 +192,14 @@ function isSelected(row: number, col: number): boolean {
   return selectedViewPos.value?.row === row && selectedViewPos.value?.col === col
 }
 
+function isValidMoveTarget(row: number, col: number): boolean {
+  return validViewMoves.value.some(move => move.row === row && move.col === col)
+}
+
+function isCaptureTarget(piece: Piece): boolean {
+  return isValidMoveTarget(piece.position.row, piece.position.col) && !isSelected(piece.position.row, piece.position.col)
+}
+
 // 检查是否是最后移动的棋子（使用视图坐标）
 function isLastMovedPiece(piece: Piece): boolean {
   if (!chessStore.lastMove) return false
@@ -257,6 +265,14 @@ function getLastMovedStyle(piece: Piece | null) {
 function getPieceDisplayStyle(piece: Piece) {
   if (isSelected(piece.position.row, piece.position.col)) {
     return getSelectedPieceStyle(piece)
+  } else if (isCaptureTarget(piece)) {
+    const baseStyle = getPieceStyle(piece)
+    return {
+      ...baseStyle,
+      boxShadow: '0 0 0 4px rgba(220, 38, 38, 0.42), 0 8px 16px rgba(78, 18, 18, 0.28)',
+      transform: 'scale(1.08)',
+      zIndex: 30
+    }
   } else if (isLastMovedPiece(piece)) {
     return getLastMovedStyle(piece)
   } else {
@@ -325,7 +341,7 @@ function checkAiMove() {
     
     <!-- 有效移动位置指示器 -->
     <div 
-      v-for="move in validViewMoves"
+      v-for="move in validViewMoves.filter(move => !chessStore.board[move.row][move.col])"
       :key="`move-${move.row}-${move.col}`"
       :style="getValidMoveStyle(move)"
       class="valid-move-indicator"
@@ -364,7 +380,7 @@ function checkAiMove() {
       v-for="piece in viewPieces"
       :key="`piece-${piece.position.row}-${piece.position.col}`"
       :style="getPieceDisplayStyle(piece)"
-      :class="['piece', { 'last-moved': isLastMovedPiece(piece), shake: isShakingPosition(piece.position.row, piece.position.col) || (isSelected(piece.position.row, piece.position.col) && isSelectedPieceShakingNow()) }]"
+      :class="['piece', { 'last-moved': isLastMovedPiece(piece), 'capture-target': isCaptureTarget(piece), shake: isShakingPosition(piece.position.row, piece.position.col) || (isSelected(piece.position.row, piece.position.col) && isSelectedPieceShakingNow()) }]"
       @click="handleCellClick(piece.position.row, piece.position.col)"
     >
       <span class="piece-text">{{ getPieceText(piece) }}</span>
@@ -489,6 +505,17 @@ function checkAiMove() {
 /* 最后移动的棋子动画 */
 .piece.last-moved {
   animation: lastMovedPulse 2s ease-in-out infinite;
+}
+
+.piece.capture-target::before {
+  border-color: rgba(185, 28, 28, 0.82);
+  box-shadow: inset 0 0 0 1px rgba(255, 229, 229, 0.76), 0 0 12px rgba(220, 38, 38, 0.26);
+}
+
+.piece.capture-target::after {
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.1) 34%, transparent 52%),
+    radial-gradient(circle at 50% 72%, rgba(127, 29, 29, 0.16), transparent 62%);
 }
 
 @keyframes lastMovedPulse {
