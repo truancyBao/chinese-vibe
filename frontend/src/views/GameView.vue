@@ -32,6 +32,15 @@ const notificationMeta = computed(() => {
     }
   }
 
+  if (message.includes('困毙')) {
+    return {
+      icon: '困',
+      title: '困毙',
+      detail: '对方无子可走，棋局结束。',
+      tone: 'checkmate'
+    }
+  }
+
   if (message.includes('将军')) {
     return {
       icon: '将',
@@ -86,6 +95,15 @@ onUnmounted(() => {
 // 监听游戏结束
 watch(() => chessStore.isGameOver, (isOver) => {
   if (isOver) {
+    if (chessStore.gameOverReason === 'checkmate') {
+      showNotification('绝杀！', 'warning')
+      return
+    }
+    if (chessStore.gameOverReason === 'stalemate') {
+      showNotification('困毙！', 'warning')
+      return
+    }
+
     const message = chessStore.winner === chessStore.playerColor ? '恭喜你获胜！' : 'AI获胜！'
     showNotification(message, 'success')
   }
@@ -100,7 +118,7 @@ watch(() => chessStore.isCheck, (isCheck) => {
 
 // 监听绝杀状态
 watch(() => chessStore.isCheckmate, (isCheckmate) => {
-  if (isCheckmate) {
+  if (isCheckmate && chessStore.gameOverReason === 'checkmate') {
     showNotification('绝杀！', 'warning')
   }
 })

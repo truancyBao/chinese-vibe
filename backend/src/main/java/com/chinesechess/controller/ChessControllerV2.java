@@ -80,7 +80,11 @@ public class ChessControllerV2 {
                     result.depth, result.nodes, result.timeMs);
             } else {
                 response.put("success", false);
-                response.put("message", "AI无法找到有效移动");
+                boolean inCheck = board.isInCheck(aiColor);
+                response.put("message", inCheck ? "AI被绝杀" : "AI被困毙");
+                response.put("endgame", true);
+                response.put("endgameType", inCheck ? "checkmate" : "stalemate");
+                response.put("winner", aiColor == PieceColor.RED ? PieceColor.BLACK.name().toLowerCase() : PieceColor.RED.name().toLowerCase());
             }
             
             return ResponseEntity.ok(response);

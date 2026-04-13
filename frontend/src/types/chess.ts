@@ -40,4 +40,5 @@ export interface GameState {
   isCheck: boolean
   isCheckmate: boolean
   winner?: PieceColor
+  gameOverReason?: 'checkmate' | 'stalemate'
 }

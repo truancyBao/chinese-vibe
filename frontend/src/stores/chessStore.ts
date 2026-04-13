@@ -35,6 +35,7 @@ export const useChessStore = defineStore('chess', () => {
   const isCheck = ref(false)
   const isCheckmate = ref(false)
   const winner = ref<PieceColor | undefined>(undefined)
+  const gameOverReason = ref<'checkmate' | 'stalemate' | undefined>(undefined)
   
   // ============ 视图层（对外暴露，已转换） ============
   
@@ -174,6 +175,7 @@ export const useChessStore = defineStore('chess', () => {
     isCheck.value = false
     isCheckmate.value = false
     winner.value = undefined
+    gameOverReason.value = undefined
     aiSearchDepth.value = 0
     isAiThinking.value = false
     saveGameState()
@@ -254,6 +256,7 @@ export const useChessStore = defineStore('chess', () => {
       winner.value = piece.color
       isCheckmate.value = true
       isCheck.value = false
+      gameOverReason.value = 'checkmate'
       
       // 保存状态
       saveGameState()
@@ -321,6 +324,7 @@ export const useChessStore = defineStore('chess', () => {
       winner.value = undefined
       isCheckmate.value = false
       isCheck.value = false
+      gameOverReason.value = undefined
     }
     
     // 更新 lastMove
@@ -360,6 +364,7 @@ export const useChessStore = defineStore('chess', () => {
       winner.value = PieceColor.BLACK
       isCheckmate.value = true
       isCheck.value = false
+      gameOverReason.value = 'checkmate'
       return
     }
     
@@ -367,21 +372,24 @@ export const useChessStore = defineStore('chess', () => {
       winner.value = PieceColor.RED
       isCheckmate.value = true
       isCheck.value = false
+      gameOverReason.value = 'checkmate'
       return
     }
     
     // 检查是否将军
     isCheck.value = isInCheck(logicalTurn.value)
     
-    // 检查是否绝杀
-    if (isCheck.value) {
-      isCheckmate.value = isCheckmateFunc(logicalTurn.value)
-      if (isCheckmate.value) {
-        winner.value = logicalTurn.value === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
-      }
-    } else {
-      isCheckmate.value = false
+    const hasLegalMoves = getAllLegalMovesForColor(logicalTurn.value).length > 0
+    if (!hasLegalMoves) {
+      winner.value = logicalTurn.value === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
+      isCheckmate.value = isCheck.value
+      gameOverReason.value = isCheck.value ? 'checkmate' : 'stalemate'
+      return
     }
+
+    isCheckmate.value = false
+    winner.value = undefined
+    gameOverReason.value = undefined
   }
   
   /**
@@ -692,42 +700,6 @@ export const useChessStore = defineStore('chess', () => {
     return !target || target.color !== color
   }
   
-  // 检查是否绝杀
-  function isCheckmateFunc(color: PieceColor): boolean {
-    for (let row = 0; row < 10; row++) {
-      for (let col = 0; col < 9; col++) {
-        const piece = logicalBoard.value[row][col]
-        if (piece && piece.color === color) {
-          const moves = getValidMovesLogical(piece)
-          for (const move of moves) {
-            // 在目标位置创建一个临时piece对象（用于模拟移动）
-            // 注意：使用原始位置，因为getValidMovesLogical依赖piece.position
-            const tempPiece: Piece = {
-              ...piece,
-              position: { row, col }  // 保持原始位置
-            }
-            const originalPiece = logicalBoard.value[move.row][move.col]
-            
-            // 模拟移动：将tempPiece放在目标位置
-            logicalBoard.value[move.row][move.col] = tempPiece
-            logicalBoard.value[row][col] = null
-            
-            const myKingSafe = !isInCheck(color)
-            
-            // 恢复：还原原位置和原piece
-            logicalBoard.value[row][col] = piece
-            logicalBoard.value[move.row][move.col] = originalPiece
-            
-            if (myKingSafe) {
-              return false
-            }
-          }
-        }
-      }
-    }
-    return true
-  }
-
   function getAllLegalMovesForColor(color: PieceColor): Array<{ from: Position; to: Position }> {
     const legalMoves: Array<{ from: Position; to: Position }> = []
 
@@ -788,6 +760,7 @@ export const useChessStore = defineStore('chess', () => {
       isCheck: isCheck.value,
       isCheckmate: isCheckmate.value,
       winner: winner.value,
+      gameOverReason: gameOverReason.value,
       playerColor: playerColor.value,
       difficulty: difficulty.value
     }
@@ -808,6 +781,7 @@ export const useChessStore = defineStore('chess', () => {
         isCheck.value = state.isCheck
         isCheckmate.value = state.isCheckmate
         winner.value = state.winner
+        gameOverReason.value = state.gameOverReason
         playerColor.value = state.playerColor || PieceColor.RED
         difficulty.value = state.difficulty || 5
       } catch (e) {
@@ -964,6 +938,15 @@ export const useChessStore = defineStore('chess', () => {
         console.error('AI move failed:', data.message || '未知错误')
         isAiThinking.value = false
 
+        if (data.endgame) {
+          winner.value = aiColor.value === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
+          isCheck.value = data.endgameType === 'checkmate'
+          isCheckmate.value = data.endgameType === 'checkmate'
+          gameOverReason.value = data.endgameType === 'stalemate' ? 'stalemate' : 'checkmate'
+          saveGameState()
+          return
+        }
+
         if (!makeFallbackAiMove()) {
           console.error('AI请求失败后兜底走法失败：当前无合法走法')
         }
@@ -987,6 +970,7 @@ export const useChessStore = defineStore('chess', () => {
     isCheck,
     isCheckmate,
     winner,
+    gameOverReason,
     aiColor,
     difficulty,
     aiSearchDepth,
