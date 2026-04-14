@@ -30,6 +30,15 @@ const boardStyle = {
   position: 'relative' as const
 }
 
+const boardWrapperStyle = {
+  width: '548px',
+  height: '604px',
+  position: 'relative' as const
+}
+
+const horizontalAxisLabels = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+const verticalAxisLabels = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+
 // 从视图棋盘获取所有棋子
 const viewPieces = computed(() => {
   const pieces: Piece[] = []
@@ -366,123 +375,237 @@ function checkAiMove() {
 </script>
 
 <template>
-  <div class="chess-board" :style="boardStyle">
-    <!-- 楚河汉界 -->
-    <div class="river-container">
-      <span class="river-text">楚 河</span>
-      <span class="river-text">汉 界</span>
+  <div class="board-wrapper" :style="boardWrapperStyle">
+    <div class="axis-labels axis-top">
+      <span
+        v-for="(label, index) in horizontalAxisLabels"
+        :key="`axis-top-${label}`"
+        class="axis-label axis-label-horizontal"
+        :style="{ left: `${index * 56 + 32}px` }"
+      >
+        {{ label }}
+      </span>
     </div>
-    
-    <!-- 棋盘网格 -->
-    <svg class="grid-svg" width="484" height="540">
-      <line 
-        v-for="(line, index) in gridLines"
-        :key="index"
-        v-bind="line.type === 'horizontal' ? { x1: line.x1, y1: line.y, x2: line.x2, y2: line.y } :
-                line.type === 'vertical' ? { x1: line.x, y1: line.y1, x2: line.x, y2: line.y2 } :
-                { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 }"
-        stroke="#8B4513"
-        stroke-width="2"
-      />
-    </svg>
-    
-    <!-- 有效移动位置指示器 -->
-    <div 
-      v-for="move in validViewMoves.filter(move => !chessStore.board[move.row][move.col])"
-      :key="`move-${move.row}-${move.col}`"
-      :style="getValidMoveStyle(move)"
-      class="valid-move-indicator"
-    />
-    
-    <!-- 最后一步移动路径标记 -->
-    <template v-if="chessStore.lastMove">
-      <!-- 起点光圈 -->
-      <div 
-        class="move-marker from-marker"
-        :style="{
-          position: 'absolute',
-          left: `${chessStore.lastMove.from.col * 56 + 18 - 18}px`,
-          top: `${chessStore.lastMove.from.row * 56 + 18 - 18}px`,
-          width: '36px',
-          height: '36px',
-          zIndex: 4
-        }"
-      />
-      <!-- 终点光圈 -->
-      <div 
-        class="move-marker to-marker"
-        :style="{
-          position: 'absolute',
-          left: `${chessStore.lastMove.to.col * 56 + 18 - 24}px`,
-          top: `${chessStore.lastMove.to.row * 56 + 18 - 24}px`,
-          width: '48px',
-          height: '48px',
-          zIndex: 4
-        }"
-      />
-    </template>
 
-    <div
-      v-if="landingEffect"
-      class="impact-effect landing-effect"
-      :style="{
-        left: `${landingEffect.col * 56 + 18 - 30}px`,
-        top: `${landingEffect.row * 56 + 18 - 30}px`
-      }"
-    />
+    <div class="axis-labels axis-bottom">
+      <span
+        v-for="(label, index) in horizontalAxisLabels"
+        :key="`axis-bottom-${label}`"
+        class="axis-label axis-label-horizontal"
+        :style="{ left: `${index * 56 + 32}px` }"
+      >
+        {{ label }}
+      </span>
+    </div>
 
-    <div
-      v-if="captureEffect"
-      class="impact-effect capture-effect"
-      :style="{
-        left: `${captureEffect.col * 56 + 18 - 40}px`,
-        top: `${captureEffect.row * 56 + 18 - 40}px`
-      }"
-    >
-      <span class="capture-spark spark-a"></span>
-      <span class="capture-spark spark-b"></span>
-      <span class="capture-spark spark-c"></span>
-      <span class="capture-spark spark-d"></span>
+    <div class="axis-labels axis-left">
+      <span
+        v-for="(label, index) in verticalAxisLabels"
+        :key="`axis-left-${label}`"
+        class="axis-label axis-label-vertical"
+        :style="{ top: `${index * 56 + 32}px` }"
+      >
+        {{ label }}
+      </span>
     </div>
-    
-    <!-- 棋子 -->
-    <div
-      v-for="piece in viewPieces"
-      :key="`piece-${piece.position.row}-${piece.position.col}`"
-      :style="getPieceDisplayStyle(piece)"
-      :class="['piece', { 'last-moved': isLastMovedPiece(piece), 'capture-target': isCaptureTarget(piece), shake: isShakingPosition(piece.position.row, piece.position.col) || (isSelected(piece.position.row, piece.position.col) && isSelectedPieceShakingNow()) }]"
-      @click="handleCellClick(piece.position.row, piece.position.col)"
-    >
-      <span class="piece-text">{{ getPieceText(piece) }}</span>
+
+    <div class="axis-labels axis-right">
+      <span
+        v-for="(label, index) in verticalAxisLabels"
+        :key="`axis-right-${label}`"
+        class="axis-label axis-label-vertical"
+        :style="{ top: `${index * 56 + 32}px` }"
+      >
+        {{ label }}
+      </span>
     </div>
-    
-    <!-- 点击区域（用于移动和选择） -->
-    <div 
-      v-for="row in 10"
-      :key="`click-row-${row-1}`"
-    >
+
+    <div class="chess-board" :style="boardStyle">
+      <!-- 楚河汉界 -->
+      <div class="river-container">
+        <span class="river-text">楚 河</span>
+        <span class="river-text">汉 界</span>
+      </div>
+      
+      <!-- 棋盘网格 -->
+      <svg class="grid-svg" width="484" height="540">
+        <line 
+          v-for="(line, index) in gridLines"
+          :key="index"
+          v-bind="line.type === 'horizontal' ? { x1: line.x1, y1: line.y, x2: line.x2, y2: line.y } :
+                  line.type === 'vertical' ? { x1: line.x, y1: line.y1, x2: line.x, y2: line.y2 } :
+                  { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2 }"
+          stroke="#8B4513"
+          stroke-width="2"
+        />
+      </svg>
+      
+      <!-- 有效移动位置指示器 -->
+      <div 
+        v-for="move in validViewMoves.filter(move => !chessStore.board[move.row][move.col])"
+        :key="`move-${move.row}-${move.col}`"
+        :style="getValidMoveStyle(move)"
+        class="valid-move-indicator"
+      />
+      
+      <!-- 最后一步移动路径标记 -->
+      <template v-if="chessStore.lastMove">
+        <!-- 起点光圈 -->
+        <div 
+          class="move-marker from-marker"
+          :style="{
+            position: 'absolute',
+            left: `${chessStore.lastMove.from.col * 56 + 18 - 18}px`,
+            top: `${chessStore.lastMove.from.row * 56 + 18 - 18}px`,
+            width: '36px',
+            height: '36px',
+            zIndex: 4
+          }"
+        />
+        <!-- 终点光圈 -->
+        <div 
+          class="move-marker to-marker"
+          :style="{
+            position: 'absolute',
+            left: `${chessStore.lastMove.to.col * 56 + 18 - 24}px`,
+            top: `${chessStore.lastMove.to.row * 56 + 18 - 24}px`,
+            width: '48px',
+            height: '48px',
+            zIndex: 4
+          }"
+        />
+      </template>
+
       <div
-        v-for="col in 9"
-        :key="`click-${row-1}-${col-1}`"
-        class="click-cell"
+        v-if="landingEffect"
+        class="impact-effect landing-effect"
         :style="{
-          position: 'absolute',
-          left: `${(col-1) * 56 + 18 - 30}px`,
-          top: `${(row-1) * 56 + 18 - 30}px`,
-          width: '60px',
-          height: '60px',
-          cursor: 'pointer',
-          zIndex: 20
+          left: `${landingEffect.col * 56 + 18 - 30}px`,
+          top: `${landingEffect.row * 56 + 18 - 30}px`
         }"
-        @click="handleCellClick(row-1, col-1)"
       />
+
+      <div
+        v-if="captureEffect"
+        class="impact-effect capture-effect"
+        :style="{
+          left: `${captureEffect.col * 56 + 18 - 40}px`,
+          top: `${captureEffect.row * 56 + 18 - 40}px`
+        }"
+      >
+        <span class="capture-spark spark-a"></span>
+        <span class="capture-spark spark-b"></span>
+        <span class="capture-spark spark-c"></span>
+        <span class="capture-spark spark-d"></span>
+      </div>
+      
+      <!-- 棋子 -->
+      <div
+        v-for="piece in viewPieces"
+        :key="`piece-${piece.position.row}-${piece.position.col}`"
+        :style="getPieceDisplayStyle(piece)"
+        :class="['piece', { 'last-moved': isLastMovedPiece(piece), 'capture-target': isCaptureTarget(piece), shake: isShakingPosition(piece.position.row, piece.position.col) || (isSelected(piece.position.row, piece.position.col) && isSelectedPieceShakingNow()) }]"
+        @click="handleCellClick(piece.position.row, piece.position.col)"
+      >
+        <span class="piece-text">{{ getPieceText(piece) }}</span>
+      </div>
+      
+      <!-- 点击区域（用于移动和选择） -->
+      <div 
+        v-for="row in 10"
+        :key="`click-row-${row-1}`"
+      >
+        <div
+          v-for="col in 9"
+          :key="`click-${row-1}-${col-1}`"
+          class="click-cell"
+          :style="{
+            position: 'absolute',
+            left: `${(col-1) * 56 + 18 - 30}px`,
+            top: `${(row-1) * 56 + 18 - 30}px`,
+            width: '60px',
+            height: '60px',
+            cursor: 'pointer',
+            zIndex: 20
+          }"
+          @click="handleCellClick(row-1, col-1)"
+        />
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.board-wrapper {
+  position: relative;
+  margin: 0 auto;
+}
+
 .chess-board {
   position: relative;
+  margin: 32px;
+}
+
+.axis-labels {
+  position: absolute;
+  color: rgba(96, 50, 18, 0.86);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+  text-shadow: 0 1px 0 rgba(255, 244, 219, 0.65);
+}
+
+.axis-top,
+.axis-bottom {
+  left: 0;
+  width: 548px;
+  height: 24px;
+}
+
+.axis-top {
+  top: 4px;
+}
+
+.axis-bottom {
+  bottom: 4px;
+}
+
+.axis-left,
+.axis-right {
+  top: 0;
+  width: 24px;
+  height: 604px;
+}
+
+.axis-left {
+  left: 4px;
+}
+
+.axis-right {
+  right: 4px;
+}
+
+.axis-label {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', serif;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.axis-label-horizontal {
+  width: 56px;
+  transform: translateX(-50%);
+}
+
+.axis-label-vertical {
+  width: 24px;
+  height: 56px;
+  transform: translateY(-50%);
 }
 
 .chess-board::before {
