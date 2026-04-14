@@ -150,6 +150,34 @@ class SearchEngineEvaluationTest {
         assertTrue(!(result.from == BitBoard.pos(4, 3) && result.to == BitBoard.pos(2, 4)));
     }
 
+    @Test
+    void searchShouldAvoidRookForAdvisorTrade() {
+        SearchConfig config = new SearchConfig();
+        config.setEnableIterativeDeepening(false);
+        config.setEnableQuiescenceSearch(true);
+        config.setEnableTranspositionTable(true);
+        config.setEnableHistoryHeuristic(true);
+        config.setMaxDepth(2);
+
+        SearchEngine engine = new SearchEngine();
+        engine.setConfig(config);
+        ReflectionTestUtils.setField(engine, "transpositionTable", new TranspositionTable(config));
+        ReflectionTestUtils.setField(engine, "historyHeuristic", new HistoryHeuristic(config));
+
+        BitBoard board = new BitBoard(true);
+        board.setPiece(BitBoard.pos(0, 4), MoveTables.KING_RED);
+        board.setPiece(BitBoard.pos(4, 4), MoveTables.PAWN_RED);
+        board.setPiece(BitBoard.pos(7, 3), MoveTables.ROOK_RED);
+        board.setPiece(BitBoard.pos(9, 3), MoveTables.ADVISOR_BLACK);
+        board.setPiece(BitBoard.pos(9, 4), MoveTables.KING_BLACK);
+        board.recomputeState();
+
+        SearchEngine.SearchResult result = engine.search(board, PieceColor.RED, 5_000);
+
+        assertTrue(result != null);
+        assertTrue(!(result.from == BitBoard.pos(7, 3) && result.to == BitBoard.pos(9, 3)));
+    }
+
     private int evaluate(BitBoard board, PieceColor color) {
         return (int) ReflectionTestUtils.invokeMethod(searchEngine, "evaluate", board, color);
     }

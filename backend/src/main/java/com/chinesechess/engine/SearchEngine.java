@@ -442,6 +442,9 @@ public class SearchEngine {
                 if (standPat + targetValue + 200 < alpha) {
                     continue;  // Delta剪枝
                 }
+                if (isClearlyLosingCapture(board, move, color)) {
+                    continue;
+                }
                 captureMoves.add(move);
             }
         }
@@ -523,6 +526,7 @@ public class SearchEngine {
         // 2. 吃子走法（MVV-LVA）
         if (targetPiece != MoveTables.EMPTY) {
             score += getMvvLvaScore(board, move);
+            score += getCapturePressureScore(board, move, color);
         }
 
         // 3. 历史启发分数
@@ -549,6 +553,74 @@ public class SearchEngine {
         
         // 被吃子价值 * 100 - 攻击者价值（确保吃大将优先）
         return victimValue * 100 - attackerValue;
+    }
+
+    private int getCapturePressureScore(BitBoard board, BitBoard.Move move, PieceColor color) {
+        byte victim = board.getPiece(move.to);
+        if (victim == MoveTables.EMPTY) {
+            return 0;
+        }
+
+        int victimValue = THREAT_VALUE[BitBoard.getType(victim)];
+        int attackerValue = THREAT_VALUE[BitBoard.getType(move.piece)];
+        byte captured = board.makeMove(move);
+        PieceColor opponentColor = oppositeColor(color);
+        int attackers = countAttackers(board, move.to, opponentColor);
+        int defenders = countAttackers(board, move.to, color);
+        int leastRecaptureValue = getLeastValuableAttacker(board, move.to, opponentColor);
+        boolean givesCheck = board.isInCheck(opponentColor);
+        board.unmakeMove(move, captured);
+
+        if (givesCheck) {
+            return 40;
+        }
+        if (attackers == 0) {
+            return victimValue * 4;
+        }
+
+        int score = victimValue * 2 - attackerValue;
+        if (defenders == 0) {
+            score -= attackerValue * 6;
+        } else if (attackers > defenders) {
+            score -= attackerValue * 3;
+        }
+
+        if (leastRecaptureValue > 0 && leastRecaptureValue < attackerValue) {
+            score -= (attackerValue - leastRecaptureValue) * 2;
+        }
+
+        return score;
+    }
+
+    private boolean isClearlyLosingCapture(BitBoard board, BitBoard.Move move, PieceColor color) {
+        byte victim = board.getPiece(move.to);
+        if (victim == MoveTables.EMPTY) {
+            return false;
+        }
+
+        int victimValue = THREAT_VALUE[BitBoard.getType(victim)];
+        int attackerValue = THREAT_VALUE[BitBoard.getType(move.piece)];
+        if (attackerValue <= victimValue) {
+            return false;
+        }
+
+        byte captured = board.makeMove(move);
+        PieceColor opponentColor = oppositeColor(color);
+        int attackers = countAttackers(board, move.to, opponentColor);
+        int defenders = countAttackers(board, move.to, color);
+        int leastRecaptureValue = getLeastValuableAttacker(board, move.to, opponentColor);
+        boolean givesCheck = board.isInCheck(opponentColor);
+        board.unmakeMove(move, captured);
+
+        if (givesCheck || attackers == 0) {
+            return false;
+        }
+
+        if (defenders == 0) {
+            return true;
+        }
+
+        return attackers > defenders && leastRecaptureValue > 0 && leastRecaptureValue <= attackerValue;
     }
     
     /**
