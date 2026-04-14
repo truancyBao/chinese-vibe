@@ -99,6 +99,57 @@ class SearchEngineEvaluationTest {
         assertTrue(evaluate(openBoard, PieceColor.RED) > evaluate(blockedBoard, PieceColor.RED));
     }
 
+    @Test
+    void hangingRookShouldScoreWorseThanDefendedRook() {
+        BitBoard hangingBoard = new BitBoard(true);
+        hangingBoard.setPiece(BitBoard.pos(0, 4), MoveTables.KING_RED);
+        hangingBoard.setPiece(BitBoard.pos(9, 4), MoveTables.KING_BLACK);
+        hangingBoard.setPiece(BitBoard.pos(4, 4), MoveTables.ROOK_RED);
+        hangingBoard.setPiece(BitBoard.pos(7, 4), MoveTables.CANNON_BLACK);
+        hangingBoard.setPiece(BitBoard.pos(6, 4), MoveTables.PAWN_RED);
+        hangingBoard.recomputeState();
+
+        BitBoard defendedBoard = new BitBoard(true);
+        defendedBoard.setPiece(BitBoard.pos(0, 4), MoveTables.KING_RED);
+        defendedBoard.setPiece(BitBoard.pos(9, 4), MoveTables.KING_BLACK);
+        defendedBoard.setPiece(BitBoard.pos(4, 4), MoveTables.ROOK_RED);
+        defendedBoard.setPiece(BitBoard.pos(4, 3), MoveTables.HORSE_RED);
+        defendedBoard.setPiece(BitBoard.pos(7, 4), MoveTables.CANNON_BLACK);
+        defendedBoard.setPiece(BitBoard.pos(6, 4), MoveTables.PAWN_RED);
+        defendedBoard.recomputeState();
+
+        assertTrue(evaluate(defendedBoard, PieceColor.RED) > evaluate(hangingBoard, PieceColor.RED));
+    }
+
+    @Test
+    void searchShouldAvoidLeavingRookHangingForFree() {
+        SearchConfig config = new SearchConfig();
+        config.setEnableIterativeDeepening(false);
+        config.setEnableQuiescenceSearch(true);
+        config.setEnableTranspositionTable(true);
+        config.setEnableHistoryHeuristic(true);
+        config.setMaxDepth(2);
+
+        SearchEngine engine = new SearchEngine();
+        engine.setConfig(config);
+        ReflectionTestUtils.setField(engine, "transpositionTable", new TranspositionTable(config));
+        ReflectionTestUtils.setField(engine, "historyHeuristic", new HistoryHeuristic(config));
+
+        BitBoard board = new BitBoard(true);
+        board.setPiece(BitBoard.pos(0, 4), MoveTables.KING_RED);
+        board.setPiece(BitBoard.pos(9, 4), MoveTables.KING_BLACK);
+        board.setPiece(BitBoard.pos(4, 4), MoveTables.ROOK_RED);
+        board.setPiece(BitBoard.pos(4, 3), MoveTables.HORSE_RED);
+        board.setPiece(BitBoard.pos(7, 4), MoveTables.CANNON_BLACK);
+        board.setPiece(BitBoard.pos(6, 4), MoveTables.PAWN_RED);
+        board.recomputeState();
+
+        SearchEngine.SearchResult result = engine.search(board, PieceColor.RED, 5_000);
+
+        assertTrue(result != null);
+        assertTrue(!(result.from == BitBoard.pos(4, 3) && result.to == BitBoard.pos(2, 4)));
+    }
+
     private int evaluate(BitBoard board, PieceColor color) {
         return (int) ReflectionTestUtils.invokeMethod(searchEngine, "evaluate", board, color);
     }

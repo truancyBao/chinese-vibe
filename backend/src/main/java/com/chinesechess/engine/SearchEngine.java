@@ -46,6 +46,7 @@ public class SearchEngine {
     
     // 吃子价值表（MVV-LVA）
     private static final int[] MVV_VALUE = {0, 10000, 20, 20, 40, 90, 45, 10};
+    private static final int[] THREAT_VALUE = {0, 0, 20, 20, 40, 90, 45, 10};
     private static final int[] FILE_CONTROL_BONUS = {0, 2, 4, 6, 8, 6, 4, 2, 0};
     private static final int[] ADVANCE_BONUS_RED = {0, 2, 4, 6, 10, 16, 22, 28, 34, 40};
     private static final int[] ADVANCE_BONUS_BLACK = {40, 34, 28, 22, 16, 10, 6, 4, 2, 0};
@@ -605,6 +606,8 @@ public class SearchEngine {
         score -= getAdvancedPawnPressure(board, PieceColor.BLACK, blackPawnCount, endgameWeight);
         score += getKingSafetyScore(board, PieceColor.RED, endgameWeight);
         score -= getKingSafetyScore(board, PieceColor.BLACK, endgameWeight);
+        score += getThreatScore(board, PieceColor.RED);
+        score -= getThreatScore(board, PieceColor.BLACK);
         
         if (currentDepth <= 1) {
             log.debug("评估原始分数={}, 视角={}", score, color);
@@ -679,10 +682,10 @@ public class SearchEngine {
     private int getMobilityScore(BitBoard board, int pos, byte piece, int row, int col) {
         int type = BitBoard.getType(piece);
         return switch (type) {
-            case 4 -> getHorseMobility(board, pos) * 4;
-            case 5 -> getSlidingMobility(board, pos, new int[]{-16, 16, -1, 1}) * 2;
-            case 6 -> getCannonMobility(board, pos) * 2;
-            case 1 -> getKingMobility(row, col) * 2;
+            case 4 -> getHorseMobility(board, pos) * 3;
+            case 5 -> getSlidingMobility(board, pos, new int[]{-16, 16, -1, 1});
+            case 6 -> getCannonMobility(board, pos);
+            case 1 -> getKingMobility(pos) * 2;
             default -> 0;
         };
     }
@@ -762,21 +765,203 @@ public class SearchEngine {
         return mobility;
     }
 
-    private int getKingMobility(int row, int col) {
+    private int getKingMobility(int pos) {
+        short[] kingMoves = MoveTables.KING_MOVES[pos];
+        if (kingMoves == null) {
+            return 0;
+        }
+
         int mobility = 0;
-        if (row > 0) {
-            mobility++;
-        }
-        if (row < 9) {
-            mobility++;
-        }
-        if (col > 3) {
-            mobility++;
-        }
-        if (col < 5) {
-            mobility++;
+        for (short target : kingMoves) {
+            if (target != 0) {
+                mobility++;
+            }
         }
         return mobility;
+    }
+
+    private int getThreatScore(BitBoard board, PieceColor color) {
+        int score = 0;
+
+        for (int pos = MoveTables.VALID_START; pos <= MoveTables.VALID_END; pos++) {
+            byte piece = board.getPiece(pos);
+            if (piece == MoveTables.EMPTY || piece == MoveTables.SENTINEL || BitBoard.getColor(piece) != color) {
+                continue;
+            }
+
+            int pieceType = BitBoard.getType(piece);
+            if (pieceType == PieceType.KING.ordinal() + 1) {
+                continue;
+            }
+
+            int pieceValue = THREAT_VALUE[pieceType];
+            if (pieceValue <= 0) {
+                continue;
+            }
+
+            int attackers = countAttackers(board, pos, oppositeColor(color));
+            if (attackers == 0) {
+                continue;
+            }
+
+            int defenders = countAttackers(board, pos, color);
+            int lightestAttacker = getLeastValuableAttacker(board, pos, oppositeColor(color));
+
+            if (defenders == 0) {
+                score -= pieceValue / 2;
+                if (lightestAttacker > 0 && lightestAttacker < pieceValue) {
+                    score -= (pieceValue - lightestAttacker) / 2;
+                }
+                continue;
+            }
+
+            if (lightestAttacker > 0 && lightestAttacker < pieceValue) {
+                score -= Math.max(6, (pieceValue - lightestAttacker) / 3);
+            }
+            if (attackers > defenders) {
+                score -= Math.max(4, pieceValue / 5);
+            }
+        }
+
+        return score;
+    }
+
+    private int countAttackers(BitBoard board, int targetPos, PieceColor attackerColor) {
+        int attackers = 0;
+
+        for (int pos = MoveTables.VALID_START; pos <= MoveTables.VALID_END; pos++) {
+            byte piece = board.getPiece(pos);
+            if (piece == MoveTables.EMPTY || piece == MoveTables.SENTINEL || BitBoard.getColor(piece) != attackerColor) {
+                continue;
+            }
+            if (canAttackSquare(board, pos, targetPos, piece)) {
+                attackers++;
+            }
+        }
+
+        return attackers;
+    }
+
+    private int getLeastValuableAttacker(BitBoard board, int targetPos, PieceColor attackerColor) {
+        int leastValue = Integer.MAX_VALUE;
+
+        for (int pos = MoveTables.VALID_START; pos <= MoveTables.VALID_END; pos++) {
+            byte piece = board.getPiece(pos);
+            if (piece == MoveTables.EMPTY || piece == MoveTables.SENTINEL || BitBoard.getColor(piece) != attackerColor) {
+                continue;
+            }
+            if (!canAttackSquare(board, pos, targetPos, piece)) {
+                continue;
+            }
+
+            leastValue = Math.min(leastValue, THREAT_VALUE[BitBoard.getType(piece)]);
+        }
+
+        return leastValue == Integer.MAX_VALUE ? 0 : leastValue;
+    }
+
+    private boolean canAttackSquare(BitBoard board, int from, int to, byte piece) {
+        return switch (BitBoard.getType(piece)) {
+            case 1 -> canKingAttack(board, from, to);
+            case 4 -> canHorseAttack(board, from, to);
+            case 5 -> canRookAttack(board, from, to);
+            case 6 -> canCannonAttack(board, from, to);
+            case 7 -> canPawnAttack(from, to, BitBoard.getColor(piece));
+            default -> false;
+        };
+    }
+
+    private boolean canKingAttack(BitBoard board, int from, int to) {
+        if (BitBoard.col(from) == BitBoard.col(to)) {
+            int min = Math.min(from, to);
+            int max = Math.max(from, to);
+            for (int pos = min + 16; pos < max; pos += 16) {
+                if (board.getPiece(pos) != MoveTables.EMPTY) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        short[] kingMoves = MoveTables.KING_MOVES[from];
+        if (kingMoves == null) {
+            return false;
+        }
+        for (short target : kingMoves) {
+            if (target == to) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean canHorseAttack(BitBoard board, int from, int to) {
+        short[][] moves = MoveTables.HORSE_MOVES[from];
+        if (moves == null) {
+            return false;
+        }
+        for (short[] move : moves) {
+            if (move != null && move.length >= 2 && move[0] == to) {
+                return board.getPiece(move[1]) == MoveTables.EMPTY;
+            }
+        }
+        return false;
+    }
+
+    private boolean canRookAttack(BitBoard board, int from, int to) {
+        if (BitBoard.row(from) != BitBoard.row(to) && BitBoard.col(from) != BitBoard.col(to)) {
+            return false;
+        }
+
+        int delta = BitBoard.row(from) == BitBoard.row(to)
+            ? (to > from ? 1 : -1)
+            : (to > from ? 16 : -16);
+
+        for (int pos = from + delta; pos != to; pos += delta) {
+            if (board.getPiece(pos) != MoveTables.EMPTY) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean canCannonAttack(BitBoard board, int from, int to) {
+        if (BitBoard.row(from) != BitBoard.row(to) && BitBoard.col(from) != BitBoard.col(to)) {
+            return false;
+        }
+
+        int delta = BitBoard.row(from) == BitBoard.row(to)
+            ? (to > from ? 1 : -1)
+            : (to > from ? 16 : -16);
+        int blockers = 0;
+
+        for (int pos = from + delta; pos != to; pos += delta) {
+            if (board.getPiece(pos) != MoveTables.EMPTY) {
+                blockers++;
+                if (blockers > 1) {
+                    return false;
+                }
+            }
+        }
+        return blockers == 1;
+    }
+
+    private boolean canPawnAttack(int from, int to, PieceColor color) {
+        short[][] moves = MoveTables.PAWN_MOVES[from];
+        if (moves == null || moves.length < 2) {
+            return false;
+        }
+
+        short[] targets = color == PieceColor.RED ? moves[0] : moves[1];
+        if (targets == null) {
+            return false;
+        }
+        for (short target : targets) {
+            if (target == to) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private int getAdvancedPawnPressure(BitBoard board, PieceColor color, int pawnCount, int endgameWeight) {
