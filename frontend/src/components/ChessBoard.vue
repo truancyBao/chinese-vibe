@@ -31,8 +31,8 @@ const boardStyle = {
 }
 
 const boardWrapperStyle = {
-  width: '548px',
-  height: '604px',
+  width: '484px',
+  height: '540px',
   position: 'relative' as const
 }
 
@@ -496,7 +496,7 @@ function checkAiMove() {
 
 .chess-board {
   position: relative;
-  margin: 32px;
+  margin: 0;
 }
 
 .chess-board::before {
