@@ -36,9 +36,6 @@ const boardWrapperStyle = {
   position: 'relative' as const
 }
 
-const horizontalAxisLabels = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
-const verticalAxisLabels = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
-
 // 从视图棋盘获取所有棋子
 const viewPieces = computed(() => {
   const pieces: Piece[] = []
@@ -376,50 +373,6 @@ function checkAiMove() {
 
 <template>
   <div class="board-wrapper" :style="boardWrapperStyle">
-    <div class="axis-labels axis-top">
-      <span
-        v-for="(label, index) in horizontalAxisLabels"
-        :key="`axis-top-${label}`"
-        class="axis-label axis-label-horizontal"
-        :style="{ left: `${index * 56 + 32}px` }"
-      >
-        {{ label }}
-      </span>
-    </div>
-
-    <div class="axis-labels axis-bottom">
-      <span
-        v-for="(label, index) in horizontalAxisLabels"
-        :key="`axis-bottom-${label}`"
-        class="axis-label axis-label-horizontal"
-        :style="{ left: `${index * 56 + 32}px` }"
-      >
-        {{ label }}
-      </span>
-    </div>
-
-    <div class="axis-labels axis-left">
-      <span
-        v-for="(label, index) in verticalAxisLabels"
-        :key="`axis-left-${label}`"
-        class="axis-label axis-label-vertical"
-        :style="{ top: `${index * 56 + 32}px` }"
-      >
-        {{ label }}
-      </span>
-    </div>
-
-    <div class="axis-labels axis-right">
-      <span
-        v-for="(label, index) in verticalAxisLabels"
-        :key="`axis-right-${label}`"
-        class="axis-label axis-label-vertical"
-        :style="{ top: `${index * 56 + 32}px` }"
-      >
-        {{ label }}
-      </span>
-    </div>
-
     <div class="chess-board" :style="boardStyle">
       <!-- 楚河汉界 -->
       <div class="river-container">
@@ -544,68 +497,6 @@ function checkAiMove() {
 .chess-board {
   position: relative;
   margin: 32px;
-}
-
-.axis-labels {
-  position: absolute;
-  color: rgba(96, 50, 18, 0.86);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  pointer-events: none;
-  user-select: none;
-  z-index: 2;
-  text-shadow: 0 1px 0 rgba(255, 244, 219, 0.65);
-}
-
-.axis-top,
-.axis-bottom {
-  left: 0;
-  width: 548px;
-  height: 24px;
-}
-
-.axis-top {
-  top: 4px;
-}
-
-.axis-bottom {
-  bottom: 4px;
-}
-
-.axis-left,
-.axis-right {
-  top: 0;
-  width: 24px;
-  height: 604px;
-}
-
-.axis-left {
-  left: 4px;
-}
-
-.axis-right {
-  right: 4px;
-}
-
-.axis-label {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: 'Noto Serif SC', 'Source Han Serif SC', serif;
-  font-size: 16px;
-  line-height: 1;
-}
-
-.axis-label-horizontal {
-  width: 56px;
-  transform: translateX(-50%);
-}
-
-.axis-label-vertical {
-  width: 24px;
-  height: 56px;
-  transform: translateY(-50%);
 }
 
 .chess-board::before {
