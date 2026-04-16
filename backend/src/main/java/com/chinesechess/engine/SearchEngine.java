@@ -366,10 +366,23 @@ public class SearchEngine {
 
         int originalAlpha = alpha;
         BitBoard.Move bestMoveInNode = null;
+        boolean searchedPrincipalMove = false;
         
         for (BitBoard.Move move : moves) {
             byte captured = board.makeMove(move);
-            int score = -negamax(board, depth - 1, -beta, -alpha, oppositeColor(color));
+
+            int score;
+            if (!searchedPrincipalMove) {
+                score = -negamax(board, depth - 1, -beta, -alpha, oppositeColor(color));
+                searchedPrincipalMove = true;
+            } else {
+                // PVS: 非主变着先用零窗口试探，只有可能改写 alpha 时再全窗口重搜。
+                score = -negamax(board, depth - 1, -alpha - 1, -alpha, oppositeColor(color));
+                if (score > alpha && score < beta) {
+                    score = -negamax(board, depth - 1, -beta, -alpha, oppositeColor(color));
+                }
+            }
+
             board.unmakeMove(move, captured);
             
             if (score >= beta) {
