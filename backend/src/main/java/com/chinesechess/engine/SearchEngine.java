@@ -18,6 +18,8 @@ import java.util.*;
 @Component
 public class SearchEngine {
     private static final int REPETITION_FORBIDDEN_THRESHOLD = 2;
+    private static final int MAX_KILLER_DEPTH = 64;
+    private static final int KILLER_SLOTS = 2;
     
     @Autowired
     private SearchConfig config;
@@ -43,6 +45,7 @@ public class SearchEngine {
     // 走法缓存（避免频繁创建列表）
     private final List<BitBoard.Move> moveBuffer = new ArrayList<>(256);
     private final List<PositionRecord> positionHistory = new ArrayList<>(256);
+    private final int[][] killerMoves = new int[MAX_KILLER_DEPTH][KILLER_SLOTS];
     
     // 吃子价值表（MVV-LVA）
     private static final int[] MVV_VALUE = {0, 10000, 20, 20, 40, 90, 45, 10};
@@ -176,6 +179,7 @@ public class SearchEngine {
         this.bestScore = Integer.MIN_VALUE;
         rebuildPositionHistory(historyMoves);
         transpositionTable.newSearch();
+        clearKillerMoves();
         
         // 清空统计
         transpositionTable.resetStats();
@@ -390,6 +394,9 @@ public class SearchEngine {
                 if (config.isEnableHistoryHeuristic() && captured == MoveTables.EMPTY) {
                     historyHeuristic.update(color, move.from, move.to, depth);
                 }
+                if (captured == MoveTables.EMPTY) {
+                    recordKillerMove(depth, move);
+                }
                 
                 if (config.isEnableTranspositionTable()) {
                     transpositionTable.store(hash, depth, TranspositionTable.LOWER, beta, 
@@ -528,9 +535,10 @@ public class SearchEngine {
      */
     private int getMoveScore(BitBoard board, BitBoard.Move move, PieceColor color, TranspositionTable.TTEntry ttEntry) {
         int score = 0;
+        int moveCode = encodeMove(move.from, move.to);
 
         // 1. 置换表走法（最高优先级）
-        if (ttEntry != null && ttEntry.bestMove == encodeMove(move.from, move.to)) {
+        if (ttEntry != null && ttEntry.bestMove == moveCode) {
             score += 1000000;
         }
 
@@ -542,7 +550,12 @@ public class SearchEngine {
             score += getCapturePressureScore(board, move, color);
         }
 
-        // 3. 历史启发分数
+        // 3. Killer Heuristic：优先尝试同层曾经触发 beta 剪枝的静默着。
+        if (targetPiece == MoveTables.EMPTY && isKillerMove(currentSearchDepth - currentDepth, moveCode)) {
+            score += 900000;
+        }
+
+        // 4. 历史启发分数
         if (config.isEnableHistoryHeuristic()) {
             score += (int) historyHeuristic.getScore(color, move.from, move.to) / 100;
         }
@@ -550,6 +563,34 @@ public class SearchEngine {
         score += getPositionalMoveOrderingScore(board, move, color);
 
         return score;
+    }
+
+    private void clearKillerMoves() {
+        for (int depth = 0; depth < MAX_KILLER_DEPTH; depth++) {
+            Arrays.fill(killerMoves[depth], 0);
+        }
+    }
+
+    private void recordKillerMove(int depth, BitBoard.Move move) {
+        if (depth < 0 || depth >= MAX_KILLER_DEPTH) {
+            return;
+        }
+
+        int moveCode = encodeMove(move.from, move.to);
+        if (killerMoves[depth][0] == moveCode) {
+            return;
+        }
+
+        killerMoves[depth][1] = killerMoves[depth][0];
+        killerMoves[depth][0] = moveCode;
+    }
+
+    private boolean isKillerMove(int ply, int moveCode) {
+        if (ply < 0 || ply >= MAX_KILLER_DEPTH || moveCode == 0) {
+            return false;
+        }
+
+        return killerMoves[ply][0] == moveCode || killerMoves[ply][1] == moveCode;
     }
     
     /**
