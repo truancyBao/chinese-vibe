@@ -37,6 +37,7 @@ public class SearchEngine {
     private int maxDepthReached;
     private int currentSearchDepth;  // 当前迭代深度
     private SearchProfile activeProfile;
+    private int consecutiveStableRootMoveCount;
     
     // 最佳走法
     private Move bestMove;
@@ -181,6 +182,7 @@ public class SearchEngine {
         this.bestMove = null;
         this.bestScore = Integer.MIN_VALUE;
         this.activeProfile = searchProfile;
+        this.consecutiveStableRootMoveCount = 0;
         rebuildPositionHistory(historyMoves);
         transpositionTable.newSearch();
         
@@ -267,11 +269,19 @@ public class SearchEngine {
                 // 如果已经找到必胜/必败（分数绝对值接近将死分数），或时间快用完，停止迭代
                 long elapsed = System.currentTimeMillis() - startTime;
                 int currentBestMoveCode = bestMove != null ? encodeMove(bestMove.from, bestMove.to) : 0;
+                boolean sameBestMoveAsPreviousDepth = previousBestMoveCode != 0 && previousBestMoveCode == currentBestMoveCode;
+                boolean scoreStayedStable = Math.abs(bestScore - currentBestScore) <= 12;
+
+                if (sameBestMoveAsPreviousDepth && scoreStayedStable) {
+                    consecutiveStableRootMoveCount++;
+                } else {
+                    consecutiveStableRootMoveCount = 0;
+                }
+
                 boolean stableBestMove = activeProfile.enableRootMoveStabilityStop()
-                    && depth >= 3
-                    && previousBestMoveCode != 0
-                    && previousBestMoveCode == currentBestMoveCode
-                    && Math.abs(bestScore - currentBestScore) <= 12;
+                    && depth >= 4
+                    && consecutiveStableRootMoveCount >= 2
+                    && elapsed > timeLimitMs * 0.45;
 
                 log.info("检查是否继续: depth={}, score={}, |score|={}, elapsed={}ms, budget={}ms", 
                     depth, bestScore, Math.abs(bestScore), elapsed, depthBudget);
