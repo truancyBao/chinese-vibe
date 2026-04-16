@@ -3,9 +3,58 @@ import { ref, computed } from 'vue'
 import type { Board, Piece, Position, Move } from '@/types/chess'
 import { PieceType, PieceColor } from '@/types/chess'
 import { CoordinateTransformer, ChessNotation } from '@/utils/coordinate'
+import { logger } from '@/utils/logger'
 
 export interface MoveWithNotation extends Move {
   notation: string // 标准记谱，如 "炮二平五"
+}
+
+interface PersistedMoveV2 {
+  from: Position
+  to: Position
+  pieceType: PieceType
+  pieceColor: PieceColor
+  capturedType?: PieceType
+  capturedColor?: PieceColor
+  notation: string
+}
+
+interface PersistedStateV2 {
+  schemaVersion: 2
+  board: string
+  logicalTurn: PieceColor
+  logicalMoveHistory: PersistedMoveV2[]
+  isCheck: boolean
+  isCheckmate: boolean
+  winner?: PieceColor
+  gameOverReason?: 'checkmate' | 'stalemate'
+  playerColor: PieceColor
+  difficulty: number
+}
+
+const STORAGE_KEY = 'chessGameState'
+const STORAGE_SCHEMA_VERSION = 2
+const MAX_PERSISTED_MOVES = 120
+const VALID_DIFFICULTIES = [5, 10, 30, 60]
+
+const PIECE_TO_SYMBOL: Record<PieceType, string> = {
+  [PieceType.KING]: 'k',
+  [PieceType.ADVISOR]: 'a',
+  [PieceType.ELEPHANT]: 'e',
+  [PieceType.HORSE]: 'h',
+  [PieceType.ROOK]: 'r',
+  [PieceType.CANNON]: 'c',
+  [PieceType.PAWN]: 'p'
+}
+
+const SYMBOL_TO_PIECE: Record<string, PieceType> = {
+  k: PieceType.KING,
+  a: PieceType.ADVISOR,
+  e: PieceType.ELEPHANT,
+  h: PieceType.HORSE,
+  r: PieceType.ROOK,
+  c: PieceType.CANNON,
+  p: PieceType.PAWN
 }
 
 export const useChessStore = defineStore('chess', () => {
@@ -23,6 +72,7 @@ export const useChessStore = defineStore('chess', () => {
   const aiSearchDepth = ref(0)
   const isAiThinking = ref(false)
   let activeAiRequestId = 0
+  let activeAiAbortController: AbortController | null = null
   
   // ============ 逻辑层（始终固定：红方在下 row 7-9） ============
   // 内部使用逻辑坐标，红方始终在下方
@@ -168,6 +218,7 @@ export const useChessStore = defineStore('chess', () => {
    * 重置游戏
    */
   function resetGame() {
+    cancelActiveAiRequest('重置游戏，取消AI请求')
     logicalBoard.value = createLogicalBoard()
     logicalTurn.value = PieceColor.RED
     logicalMoveHistory.value = []
@@ -185,6 +236,7 @@ export const useChessStore = defineStore('chess', () => {
    * 设置玩家颜色
    */
   function setPlayerColor(color: PieceColor) {
+    cancelActiveAiRequest('切换执子颜色，取消AI请求')
     playerColor.value = color
     // 强制重置思考状态，防止卡死
     isAiThinking.value = false
@@ -301,6 +353,7 @@ export const useChessStore = defineStore('chess', () => {
    * 悔棋
    */
   function undoMove(): boolean {
+    cancelActiveAiRequest('悔棋，取消AI请求')
     if (logicalMoveHistory.value.length === 0) return false
     
     const moveToUndo = logicalMoveHistory.value.pop()!
@@ -751,30 +804,202 @@ export const useChessStore = defineStore('chess', () => {
   }
   
   // ============ 持久化 ============
+
+  function pieceToSymbol(piece: Piece): string {
+    const base = PIECE_TO_SYMBOL[piece.type]
+    return piece.color === PieceColor.RED ? base : base.toUpperCase()
+  }
+
+  function symbolToPiece(symbol: string, row: number, col: number): Piece | null {
+    const lower = symbol.toLowerCase()
+    const type = SYMBOL_TO_PIECE[lower]
+    if (!type) {
+      return null
+    }
+
+    const color = symbol === lower ? PieceColor.RED : PieceColor.BLACK
+    return {
+      type,
+      color,
+      position: { row, col }
+    }
+  }
+
+  function encodeBoard(board: Board): string {
+    const rows: string[] = []
+    for (let row = 0; row < 10; row++) {
+      let serializedRow = ''
+      let emptyCount = 0
+      for (let col = 0; col < 9; col++) {
+        const piece = board[row][col]
+        if (!piece) {
+          emptyCount++
+          continue
+        }
+        if (emptyCount > 0) {
+          serializedRow += String(emptyCount)
+          emptyCount = 0
+        }
+        serializedRow += pieceToSymbol(piece)
+      }
+      if (emptyCount > 0) {
+        serializedRow += String(emptyCount)
+      }
+      rows.push(serializedRow)
+    }
+    return rows.join('/')
+  }
+
+  function decodeBoard(encoded: string): Board | null {
+    const rows = encoded.split('/')
+    if (rows.length !== 10) {
+      return null
+    }
+
+    const board: Board = Array(10).fill(null).map(() => Array(9).fill(null))
+    for (let row = 0; row < 10; row++) {
+      const rowText = rows[row]
+      let col = 0
+      for (const char of rowText) {
+        if (/^[1-9]$/.test(char)) {
+          col += Number(char)
+          continue
+        }
+
+        const piece = symbolToPiece(char, row, col)
+        if (!piece || col > 8) {
+          return null
+        }
+
+        board[row][col] = piece
+        col++
+      }
+
+      if (col !== 9) {
+        return null
+      }
+    }
+
+    return board
+  }
+
+  function toPersistedMove(move: MoveWithNotation): PersistedMoveV2 {
+    return {
+      from: move.from,
+      to: move.to,
+      pieceType: move.piece.type,
+      pieceColor: move.piece.color,
+      capturedType: move.captured?.type,
+      capturedColor: move.captured?.color,
+      notation: move.notation
+    }
+  }
+
+  function fromPersistedMove(move: PersistedMoveV2): MoveWithNotation {
+    const piece: Piece = {
+      type: move.pieceType,
+      color: move.pieceColor,
+      position: { ...move.to }
+    }
+
+    const captured = move.capturedType && move.capturedColor
+      ? {
+          type: move.capturedType,
+          color: move.capturedColor,
+          position: { ...move.to }
+        }
+      : undefined
+
+    return {
+      from: { ...move.from },
+      to: { ...move.to },
+      piece,
+      captured,
+      notation: move.notation
+    }
+  }
+
+  function normalizeDifficulty(value: unknown): number {
+    if (typeof value === 'number' && VALID_DIFFICULTIES.includes(value)) {
+      return value
+    }
+    return 5
+  }
+
+  function migrateLegacyState(legacyState: any): PersistedStateV2 | null {
+    if (!legacyState || !legacyState.logicalBoard) {
+      return null
+    }
+
+    const normalizedHistory = Array.isArray(legacyState.logicalMoveHistory)
+      ? legacyState.logicalMoveHistory.slice(-MAX_PERSISTED_MOVES).map((move: any) => toPersistedMove(move))
+      : []
+
+    return {
+      schemaVersion: STORAGE_SCHEMA_VERSION,
+      board: encodeBoard(legacyState.logicalBoard),
+      logicalTurn: legacyState.logicalTurn || PieceColor.RED,
+      logicalMoveHistory: normalizedHistory,
+      isCheck: Boolean(legacyState.isCheck),
+      isCheckmate: Boolean(legacyState.isCheckmate),
+      winner: legacyState.winner,
+      gameOverReason: legacyState.gameOverReason,
+      playerColor: legacyState.playerColor || PieceColor.RED,
+      difficulty: normalizeDifficulty(legacyState.difficulty)
+    }
+  }
+
+  function cancelActiveAiRequest(reason: string) {
+    if (activeAiAbortController) {
+      activeAiAbortController.abort()
+      activeAiAbortController = null
+      logger.debug('取消AI请求', { reason })
+    }
+    isAiThinking.value = false
+  }
   
   function saveGameState() {
-    const state = {
-      logicalBoard: logicalBoard.value,
+    const state: PersistedStateV2 = {
+      schemaVersion: STORAGE_SCHEMA_VERSION,
+      board: encodeBoard(logicalBoard.value),
       logicalTurn: logicalTurn.value,
-      logicalMoveHistory: logicalMoveHistory.value,
+      logicalMoveHistory: logicalMoveHistory.value
+        .slice(-MAX_PERSISTED_MOVES)
+        .map(toPersistedMove),
       isCheck: isCheck.value,
       isCheckmate: isCheckmate.value,
       winner: winner.value,
       gameOverReason: gameOverReason.value,
       playerColor: playerColor.value,
-      difficulty: difficulty.value
+      difficulty: normalizeDifficulty(difficulty.value)
     }
-    localStorage.setItem('chessGameState', JSON.stringify(state))
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
   }
   
   function loadGameState() {
-    const saved = localStorage.getItem('chessGameState')
+    const saved = localStorage.getItem(STORAGE_KEY)
     if (saved) {
       try {
-        const state = JSON.parse(saved)
-        logicalBoard.value = state.logicalBoard
+        const rawState = JSON.parse(saved)
+        const state: PersistedStateV2 | null = rawState?.schemaVersion === STORAGE_SCHEMA_VERSION
+          ? rawState
+          : migrateLegacyState(rawState)
+
+        if (!state) {
+          throw new Error('无法解析存档')
+        }
+
+        const decodedBoard = decodeBoard(state.board)
+        if (!decodedBoard) {
+          throw new Error('棋盘解码失败')
+        }
+
+        logicalBoard.value = decodedBoard
         logicalTurn.value = state.logicalTurn
-        logicalMoveHistory.value = state.logicalMoveHistory || []
+        logicalMoveHistory.value = (state.logicalMoveHistory || [])
+          .slice(-MAX_PERSISTED_MOVES)
+          .map(fromPersistedMove)
         logicalLastMove.value = logicalMoveHistory.value.length > 0 
           ? logicalMoveHistory.value[logicalMoveHistory.value.length - 1] 
           : null
@@ -783,9 +1008,13 @@ export const useChessStore = defineStore('chess', () => {
         winner.value = state.winner
         gameOverReason.value = state.gameOverReason
         playerColor.value = state.playerColor || PieceColor.RED
-        difficulty.value = state.difficulty || 5
+        difficulty.value = normalizeDifficulty(state.difficulty)
+
+        if (rawState?.schemaVersion !== STORAGE_SCHEMA_VERSION) {
+          saveGameState()
+        }
       } catch (e) {
-        console.error('Failed to load game state:', e)
+        logger.error('加载棋局存档失败', e)
         resetGame()
       }
     }
@@ -800,22 +1029,31 @@ export const useChessStore = defineStore('chess', () => {
    * - 前端逻辑层：row0=顶部(黑方), row9=底部(红方)
    */
   async function makeAiMove() {
-    if (isAiThinking.value) {
-      return
+    if (isAiThinking.value && activeAiAbortController) {
+      cancelActiveAiRequest('收到新的AI请求，取消旧请求')
     }
 
     // 防御性检查：如果游戏结束或不是AI回合，重置状态并返回
     if (isGameOver.value || logicalTurn.value !== aiColor.value) {
-      if (isAiThinking.value) {
-        console.warn('AI移动取消: 游戏结束或非AI回合, isGameOver=', isGameOver.value, 'logicalTurn=', logicalTurn.value, 'aiColor=', aiColor.value)
-        isAiThinking.value = false
-      }
+      logger.warn('AI移动取消: 游戏结束或非AI回合', {
+        isGameOver: isGameOver.value,
+        logicalTurn: logicalTurn.value,
+        aiColor: aiColor.value
+      })
       return
     }
     
     isAiThinking.value = true
     aiSearchDepth.value = 0
     const requestId = ++activeAiRequestId
+    const controller = new AbortController()
+    activeAiAbortController = controller
+    const timeoutMs = difficulty.value * 1000 + 1500
+    let isTimedOut = false
+    const timeoutId = window.setTimeout(() => {
+      isTimedOut = true
+      controller.abort()
+    }, timeoutMs)
     
     try {
       // 将逻辑棋盘转换为一维数组（发送给后端的格式）
@@ -873,18 +1111,19 @@ export const useChessStore = defineStore('chess', () => {
         moveHistory: serializedMoveHistory
       }
       
-      console.log('AI请求:', { aiColor: aiColor.value, difficulty: difficulty.value })
+      logger.debug('AI请求', { aiColor: aiColor.value, difficulty: difficulty.value, requestId })
       
       const response = await fetch('/api/chess/ai-move', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(requestBody)
+        body: JSON.stringify(requestBody),
+        signal: controller.signal
       })
       
       const data = await response.json()
-      console.log('AI响应:', data)
+      logger.debug('AI响应', { requestId, data })
 
       // 旧请求返回时直接丢弃，避免 AI 连续行动。
       if (requestId !== activeAiRequestId) {
@@ -892,7 +1131,6 @@ export const useChessStore = defineStore('chess', () => {
       }
 
       if (isGameOver.value || logicalTurn.value !== aiColor.value) {
-        isAiThinking.value = false
         return
       }
 
@@ -902,8 +1140,7 @@ export const useChessStore = defineStore('chess', () => {
         // 验证坐标有效性
         if (typeof move.fromRow !== 'number' || typeof move.fromCol !== 'number' ||
             typeof move.toRow !== 'number' || typeof move.toCol !== 'number') {
-          console.error('AI返回的坐标无效:', move)
-          isAiThinking.value = false
+          logger.error('AI返回的坐标无效', move)
           return
         }
 
@@ -916,27 +1153,24 @@ export const useChessStore = defineStore('chess', () => {
         const toRow = 9 - move.toRow
         const toCol = move.toCol
         
-        console.log('AI移动坐标转换:', 
-          `后端(${move.fromRow},${move.fromCol})->(${move.toRow},${move.toCol})`,
-          `前端(${fromRow},${fromCol})->(${toRow},${toCol})`
-        )
+        logger.debug('AI移动坐标转换', {
+          backend: `(${move.fromRow},${move.fromCol})->(${move.toRow},${move.toCol})`,
+          frontend: `(${fromRow},${fromCol})->(${toRow},${toCol})`
+        })
         
         const moved = movePieceLogical(
           { row: fromRow, col: fromCol }, 
           { row: toRow, col: toCol }
         )
 
-        isAiThinking.value = false
-
         if (!moved) {
-          console.warn('AI返回了非法走法，使用前端兜底合法走法')
+          logger.warn('AI返回了非法走法，使用前端兜底合法走法')
           if (!makeFallbackAiMove()) {
-            console.error('AI兜底走法失败：当前无合法走法')
+            logger.error('AI兜底走法失败：当前无合法走法')
           }
         }
       } else {
-        console.error('AI move failed:', data.message || '未知错误')
-        isAiThinking.value = false
+        logger.error('AI move failed', data.message || '未知错误')
 
         if (data.endgame) {
           winner.value = aiColor.value === PieceColor.RED ? PieceColor.BLACK : PieceColor.RED
@@ -948,15 +1182,33 @@ export const useChessStore = defineStore('chess', () => {
         }
 
         if (!makeFallbackAiMove()) {
-          console.error('AI请求失败后兜底走法失败：当前无合法走法')
+          logger.error('AI请求失败后兜底走法失败：当前无合法走法')
         }
       }
     } catch (error) {
-      console.error('调用AI API失败:', error)
-      isAiThinking.value = false
-
-      if (!makeFallbackAiMove()) {
-        console.error('AI接口异常后兜底走法失败：当前无合法走法')
+      const aborted = error instanceof DOMException && error.name === 'AbortError'
+      if (aborted) {
+        if (isTimedOut) {
+          logger.warn('AI请求超时，使用前端兜底合法走法', { timeoutMs, requestId })
+          if (requestId === activeAiRequestId && !isGameOver.value && logicalTurn.value === aiColor.value && !makeFallbackAiMove()) {
+            logger.error('AI超时后兜底走法失败：当前无合法走法')
+          }
+        } else {
+          logger.debug('AI请求被主动取消', { requestId })
+        }
+      } else {
+        logger.error('调用AI API失败', error)
+        if (requestId === activeAiRequestId && !isGameOver.value && logicalTurn.value === aiColor.value && !makeFallbackAiMove()) {
+          logger.error('AI接口异常后兜底走法失败：当前无合法走法')
+        }
+      }
+    } finally {
+      window.clearTimeout(timeoutId)
+      if (requestId === activeAiRequestId) {
+        isAiThinking.value = false
+      }
+      if (activeAiAbortController === controller) {
+        activeAiAbortController = null
       }
     }
   }

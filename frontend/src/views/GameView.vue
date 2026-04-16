@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useChessStore } from '@/stores/chessStore'
 import { PieceColor } from '@/types/chess'
 import ChessBoard from '@/components/ChessBoard.vue'
+import { logger } from '@/utils/logger'
 
 const chessStore = useChessStore()
 
@@ -193,14 +194,14 @@ watch(selectedDifficulty, (difficulty) => {
 
 function newGame() {
   const color = selectedColor.value === 'red' ? PieceColor.RED : PieceColor.BLACK
-  console.log('新游戏开始:', { selectedColor: selectedColor.value, playerColor: color })
+  logger.info('新游戏开始', { selectedColor: selectedColor.value, playerColor: color })
   
   chessStore.setPlayerColor(color)
   chessStore.setDifficulty(selectedDifficulty.value)
   
   // 等待状态更新后，手动触发AI检查
   nextTick(() => {
-    console.log('newGame nextTick检查:', {
+    logger.debug('newGame nextTick检查', {
       currentTurn: chessStore.currentTurn,
       aiColor: chessStore.aiColor,
       playerColor: chessStore.playerColor,
@@ -209,10 +210,10 @@ function newGame() {
     })
     
     if (chessStore.currentTurn === chessStore.aiColor && !chessStore.isGameOver) {
-      console.log('触发AI走棋')
+      logger.info('触发AI走棋')
       chessStore.makeAiMove()
     } else {
-      console.log('条件不满足，AI不走棋')
+      logger.debug('条件不满足，AI不走棋')
     }
   })
 }
