@@ -1130,25 +1130,48 @@ public class SearchEngine {
     private String getPVLine(BitBoard board, int depth) {
         StringBuilder sb = new StringBuilder();
         BitBoard boardCopy = board.copy();
+        Set<Long> visitedHashes = new HashSet<>();
         
         for (int i = 0; i < depth && i < 10; i++) {
             long hash = boardCopy.getZobristHash();
+            if (!visitedHashes.add(hash)) {
+                break;
+            }
+
             TranspositionTable.TTEntry entry = transpositionTable.probe(hash, 0);
             
             if (entry == null || entry.bestMove == 0) break;
             
             int from = entry.bestMove >> 8;
             int to = entry.bestMove & 0xFF;
+
+            PieceColor sideToMove = (i % 2 == 0) ? PieceColor.RED : PieceColor.BLACK;
+            List<BitBoard.Move> legalMoves = generateLegalMoves(boardCopy, sideToMove, false);
+
+            BitBoard.Move pvMove = null;
+            for (BitBoard.Move move : legalMoves) {
+                if (move.from == from && move.to == to) {
+                    pvMove = move;
+                    break;
+                }
+            }
+
+            if (pvMove == null) {
+                break;
+            }
+
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
             
-            sb.append(String.format("(%d,%d)->(%d,%d) ", 
+            sb.append(String.format("(%d,%d)->(%d,%d)", 
                 BitBoard.row(from), BitBoard.col(from),
                 BitBoard.row(to), BitBoard.col(to)));
             
-            // 模拟走法（简化处理）
-            break;  // 实际实现需要更复杂的PV追踪
+            boardCopy.makeMove(pvMove);
         }
         
-        return sb.toString().trim();
+        return sb.toString();
     }
     
     /**
