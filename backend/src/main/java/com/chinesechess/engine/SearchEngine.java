@@ -204,7 +204,9 @@ public class SearchEngine {
                 currentSearchDepth = depth;
                 int currentBestScore = Integer.MIN_VALUE;
                 Move currentBestMove = null;
+                int previousBestMoveCode = bestMove != null ? encodeMove(bestMove.from, bestMove.to) : 0;
                 long depthBudget = Math.max(1L, (long) (timeLimitMs * activeProfile.timeBudgetRatio()));
+                int searchedRootMoves = 0;
                 
                 log.info("开始搜索深度: {}, 已用时间: {}ms, 限制: {}ms, 走法数={}", 
                     depth, System.currentTimeMillis() - startTime, timeLimit, moveBuffer.size());
@@ -220,9 +222,22 @@ public class SearchEngine {
                     }
                     
                     byte captured = board.makeMove(move);
-                    int score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE,
-                                        oppositeColor(aiColor));
+                    boolean useRootFullWindow = searchedRootMoves < activeProfile.rootFullWindowMoves()
+                        || currentBestScore == Integer.MIN_VALUE;
+                    int score;
+                    if (useRootFullWindow) {
+                        score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE,
+                            oppositeColor(aiColor));
+                    } else {
+                        score = -negamax(board, depth - 1, -currentBestScore - 1, -currentBestScore,
+                            oppositeColor(aiColor));
+                        if (score > currentBestScore) {
+                            score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE,
+                                oppositeColor(aiColor));
+                        }
+                    }
                     board.unmakeMove(move, captured);
+                    searchedRootMoves++;
                     
                     if (isTimeUp()) {
                         log.debug("深度 {} 完成某个走法后超时", depth);
@@ -251,11 +266,19 @@ public class SearchEngine {
                 
                 // 如果已经找到必胜/必败（分数绝对值接近将死分数），或时间快用完，停止迭代
                 long elapsed = System.currentTimeMillis() - startTime;
+                int currentBestMoveCode = bestMove != null ? encodeMove(bestMove.from, bestMove.to) : 0;
+                boolean stableBestMove = activeProfile.enableRootMoveStabilityStop()
+                    && depth >= 3
+                    && previousBestMoveCode != 0
+                    && previousBestMoveCode == currentBestMoveCode
+                    && Math.abs(bestScore - currentBestScore) <= 12;
+
                 log.info("检查是否继续: depth={}, score={}, |score|={}, elapsed={}ms, budget={}ms", 
                     depth, bestScore, Math.abs(bestScore), elapsed, depthBudget);
-                if (Math.abs(bestScore) > 28000 || elapsed > depthBudget) {
+                if (Math.abs(bestScore) > 28000 || elapsed > depthBudget || stableBestMove) {
                     log.info("达到停止条件: score={}, elapsed={}ms, 原因={}", 
-                        bestScore, elapsed, Math.abs(bestScore) > 28000 ? "找到将死局面" : "时间限制");
+                        bestScore, elapsed,
+                        Math.abs(bestScore) > 28000 ? "找到将死局面" : (stableBestMove ? "根节点最佳着稳定" : "时间限制"));
                     break;
                 }
             }
