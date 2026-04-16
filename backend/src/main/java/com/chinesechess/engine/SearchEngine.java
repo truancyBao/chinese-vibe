@@ -20,6 +20,7 @@ public class SearchEngine {
     private static final int REPETITION_FORBIDDEN_THRESHOLD = 2;
     private static final int MAX_KILLER_DEPTH = 64;
     private static final int KILLER_SLOTS = 2;
+    private static final int ASPIRATION_WINDOW = 60;
     
     @Autowired
     private SearchConfig config;
@@ -201,6 +202,13 @@ public class SearchEngine {
                 currentSearchDepth = depth;
                 int currentBestScore = Integer.MIN_VALUE;
                 Move currentBestMove = null;
+                int aspirationAlpha = Integer.MIN_VALUE + 1;
+                int aspirationBeta = Integer.MAX_VALUE;
+
+                if (depth > 1 && bestMove != null && bestScore > Integer.MIN_VALUE / 2) {
+                    aspirationAlpha = Math.max(Integer.MIN_VALUE + 1, bestScore - ASPIRATION_WINDOW);
+                    aspirationBeta = Math.min(Integer.MAX_VALUE, bestScore + ASPIRATION_WINDOW);
+                }
                 
                 log.info("开始搜索深度: {}, 已用时间: {}ms, 限制: {}ms, 走法数={}", 
                     depth, System.currentTimeMillis() - startTime, timeLimit, moveBuffer.size());
@@ -216,8 +224,14 @@ public class SearchEngine {
                     }
                     
                     byte captured = board.makeMove(move);
-                    int score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE, 
+                    int score = -negamax(board, depth - 1, -aspirationBeta, -aspirationAlpha,
                                         oppositeColor(aiColor));
+
+                    // Aspiration Window 失败时回退到全窗口，避免错过真实分数。
+                    if (!isTimeUp() && depth > 1 && (score <= aspirationAlpha || score >= aspirationBeta)) {
+                        score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE,
+                            oppositeColor(aiColor));
+                    }
                     board.unmakeMove(move, captured);
                     
                     if (isTimeUp()) {
