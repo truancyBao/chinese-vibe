@@ -225,7 +225,8 @@ public class SearchEngine {
                     
                     byte captured = board.makeMove(move);
                     boolean useRootFullWindow = searchedRootMoves < activeProfile.rootFullWindowMoves()
-                        || currentBestScore == Integer.MIN_VALUE;
+                        || currentBestScore == Integer.MIN_VALUE
+                        || !activeProfile.enableRootZeroWindowSearch();
                     int score;
                     if (useRootFullWindow) {
                         score = -negamax(board, depth - 1, Integer.MIN_VALUE + 1, Integer.MAX_VALUE,
@@ -281,7 +282,7 @@ public class SearchEngine {
                 boolean stableBestMove = activeProfile.enableRootMoveStabilityStop()
                     && depth >= 4
                     && consecutiveStableRootMoveCount >= 2
-                    && elapsed > timeLimitMs * 0.45;
+                    && elapsed > timeLimitMs * 0.8;
 
                 log.info("检查是否继续: depth={}, score={}, |score|={}, elapsed={}ms, budget={}ms", 
                     depth, bestScore, Math.abs(bestScore), elapsed, depthBudget);
