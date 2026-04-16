@@ -1,6 +1,7 @@
 package com.chinesechess.engine;
 
 import com.chinesechess.engine.config.SearchConfig;
+import com.chinesechess.engine.config.SearchProfile;
 import com.chinesechess.engine.constants.MoveTables;
 import com.chinesechess.model.PieceColor;
 import com.chinesechess.model.PieceType;
@@ -35,6 +36,7 @@ public class SearchEngine {
     private int currentDepth;
     private int maxDepthReached;
     private int currentSearchDepth;  // 当前迭代深度
+    private SearchProfile activeProfile;
     
     // 最佳走法
     private Move bestMove;
@@ -167,6 +169,10 @@ public class SearchEngine {
     }
 
     public SearchResult search(BitBoard board, PieceColor aiColor, long timeLimitMs, List<HistoryMove> historyMoves) {
+        return search(board, aiColor, timeLimitMs, SearchProfile.forDifficulty((int) (timeLimitMs / 1000L)), historyMoves);
+    }
+
+    public SearchResult search(BitBoard board, PieceColor aiColor, long timeLimitMs, SearchProfile searchProfile, List<HistoryMove> historyMoves) {
         this.startTime = System.currentTimeMillis();
         this.timeLimit = timeLimitMs;
         this.nodesSearched = 0;
@@ -174,6 +180,7 @@ public class SearchEngine {
         this.maxDepthReached = 0;
         this.bestMove = null;
         this.bestScore = Integer.MIN_VALUE;
+        this.activeProfile = searchProfile;
         rebuildPositionHistory(historyMoves);
         transpositionTable.newSearch();
         
@@ -189,7 +196,7 @@ public class SearchEngine {
             return null;
         }
         
-        log.info("开始搜索: aiColor={}, timeLimit={}ms, maxDepth={}", aiColor, timeLimitMs, config.getMaxDepth());
+        log.info("开始搜索: aiColor={}, timeLimit={}ms, maxDepth={}, profile={}", aiColor, timeLimitMs, config.getMaxDepth(), activeProfile.name());
         
         // 迭代加深搜索
         if (config.isEnableIterativeDeepening()) {
@@ -197,6 +204,7 @@ public class SearchEngine {
                 currentSearchDepth = depth;
                 int currentBestScore = Integer.MIN_VALUE;
                 Move currentBestMove = null;
+                long depthBudget = Math.max(1L, (long) (timeLimitMs * activeProfile.timeBudgetRatio()));
                 
                 log.info("开始搜索深度: {}, 已用时间: {}ms, 限制: {}ms, 走法数={}", 
                     depth, System.currentTimeMillis() - startTime, timeLimit, moveBuffer.size());
@@ -243,10 +251,9 @@ public class SearchEngine {
                 
                 // 如果已经找到必胜/必败（分数绝对值接近将死分数），或时间快用完，停止迭代
                 long elapsed = System.currentTimeMillis() - startTime;
-                log.info("检查是否继续: depth={}, score={}, |score|={}, elapsed={}ms, limit80%={}ms", 
-                    depth, bestScore, Math.abs(bestScore), elapsed, (long)(timeLimitMs * 0.8));
-                // 修改停止条件：只有找到明确的将死/被将死才提前停止，分数阈值改为28000（接近30000的将死分数）
-                if (Math.abs(bestScore) > 28000 || elapsed > timeLimitMs * 0.8) {
+                log.info("检查是否继续: depth={}, score={}, |score|={}, elapsed={}ms, budget={}ms", 
+                    depth, bestScore, Math.abs(bestScore), elapsed, depthBudget);
+                if (Math.abs(bestScore) > 28000 || elapsed > depthBudget) {
                     log.info("达到停止条件: score={}, elapsed={}ms, 原因={}", 
                         bestScore, elapsed, Math.abs(bestScore) > 28000 ? "找到将死局面" : "时间限制");
                     break;

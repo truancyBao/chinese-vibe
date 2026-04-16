@@ -2,6 +2,7 @@ package com.chinesechess.controller;
 
 import com.chinesechess.engine.BitBoard;
 import com.chinesechess.engine.SearchEngine;
+import com.chinesechess.engine.config.SearchProfile;
 import com.chinesechess.model.PieceColor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -45,7 +46,9 @@ public class ChessControllerV2 {
             
             // 解析难度（秒数）
             Integer difficulty = (Integer) request.get("difficulty");
-            long timeLimit = (difficulty != null ? difficulty : 5) * 1000L;
+            int difficultySeconds = difficulty != null ? difficulty : 5;
+            long timeLimit = difficultySeconds * 1000L;
+            SearchProfile searchProfile = SearchProfile.forDifficulty(difficultySeconds);
             
             // 解析一维棋盘
             @SuppressWarnings("unchecked")
@@ -57,7 +60,7 @@ public class ChessControllerV2 {
             List<SearchEngine.HistoryMove> historyMoves = parseMoveHistory(moveHistory);
             
             // 执行搜索
-            SearchEngine.SearchResult result = searchEngine.search(board, aiColor, timeLimit, historyMoves);
+            SearchEngine.SearchResult result = searchEngine.search(board, aiColor, timeLimit, searchProfile, historyMoves);
             
             Map<String, Object> response = new HashMap<>();
             if (result != null) {
